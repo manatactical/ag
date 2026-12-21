@@ -1,0 +1,741 @@
+diff --git a/modules/juce_audio_processors_headless/format_types/juce_AU_Shared.h b/modules/juce_audio_processors_headless/format_types/juce_AU_Shared.h
+index 554cc23..46cba97 100644
+--- a/modules/juce_audio_processors_headless/format_types/juce_AU_Shared.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_AU_Shared.h
+@@ -406,6 +406,17 @@ struct AudioUnitHelpers
+         JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+        #endif
+ 
++        // AudioGridder: let the processor dictate the channel capabilities
++        if (auto procChInfo = processor.getAUChannelInfo(); ! procChInfo.isEmpty())
++        {
++            std::set<Channels> infos;
++
++            for (auto& pair : procChInfo)
++                infos.insert ({ static_cast<SInt16> (pair.first), static_cast<SInt16> (pair.second) });
++
++            return infos;
++        }
++
+         const auto defaultInputs  = processor.getChannelCountOfBus (true,  0);
+         const auto defaultOutputs = processor.getChannelCountOfBus (false, 0);
+         const auto hasMainInputBus  = (AudioUnitHelpers::getBusCountForWrapper (processor, true)  > 0);
+diff --git a/modules/juce_audio_processors_headless/processors/juce_AudioProcessor.h b/modules/juce_audio_processors_headless/processors/juce_AudioProcessor.h
+index 320fa05..c8f5b1d 100644
+--- a/modules/juce_audio_processors_headless/processors/juce_AudioProcessor.h
++++ b/modules/juce_audio_processors_headless/processors/juce_AudioProcessor.h
+@@ -617,6 +617,11 @@ public:
+     /** Provides the current channel layouts of this audio processor. */
+     BusesLayout getBusesLayout() const;
+ 
++    /** Provides a way to extend the channel info provided to the AU framework.
++        See https://developer.apple.com/documentation/audiotoolbox/auaudiounit/1387685-channelcapabilities
++     */
++    virtual Array<std::pair<short, short>> getAUChannelInfo() const { return {}; }
++
+     /** Provides the channel layout of the bus with a given index and direction.
+ 
+         If the index, direction combination is invalid then this will return an
+diff --git a/modules/juce_core/juce_core.cpp b/modules/juce_core/juce_core.cpp
+index a152adb..474fb57 100644
+--- a/modules/juce_core/juce_core.cpp
++++ b/modules/juce_core/juce_core.cpp
+@@ -73,6 +73,7 @@
+  #if JUCE_LINUX || JUCE_BSD || JUCE_ANDROID
+   #include <sys/types.h>
+   #include <sys/socket.h>
++  #include <sys/un.h>
+ 
+   #if __has_include (<errno.h>)
+    #include <errno.h>
+diff --git a/modules/juce_core/native/juce_BasicNativeHeaders.h b/modules/juce_core/native/juce_BasicNativeHeaders.h
+index f0aaa58..59c8937 100644
+--- a/modules/juce_core/native/juce_BasicNativeHeaders.h
++++ b/modules/juce_core/native/juce_BasicNativeHeaders.h
+@@ -63,6 +63,7 @@
+  #endif
+ 
+  #include <sys/socket.h>
++ #include <sys/un.h>
+  #include <sys/sysctl.h>
+  #include <sys/stat.h>
+  #include <sys/param.h>
+@@ -116,6 +117,7 @@
+  #include <wininet.h>
+  #include <nb30.h>
+  #include <winsock2.h>
++ #include <afunix.h>
+  #include <ws2tcpip.h>
+  #include <iphlpapi.h>
+  #include <accctrl.h>
+diff --git a/modules/juce_core/native/juce_SharedCode_posix.h b/modules/juce_core/native/juce_SharedCode_posix.h
+index 5a37966..a590a7e 100644
+--- a/modules/juce_core/native/juce_SharedCode_posix.h
++++ b/modules/juce_core/native/juce_SharedCode_posix.h
+@@ -223,7 +223,7 @@ namespace
+             juce_statStruct info;
+             const bool statOk = juce_stat (path, info);
+ 
+-            if (isDir != nullptr)         *isDir        = statOk && ((info.st_mode & S_IFDIR) != 0);
++            if (isDir != nullptr)         *isDir        = statOk && ((info.st_mode & S_IFMT) == S_IFDIR);
+             if (fileSize != nullptr)      *fileSize     = statOk ? (int64) info.st_size : 0;
+             if (modTime != nullptr)       *modTime      = Time (statOk ? (int64) info.st_mtime  * 1000 : 0);
+             if (creationTime != nullptr)  *creationTime = Time (statOk ? getCreationTime (info) * 1000 : 0);
+@@ -250,7 +250,7 @@ bool File::isDirectory() const
+     juce_statStruct info;
+ 
+     return fullPath.isNotEmpty()
+-             && (juce_stat (fullPath, info) && ((info.st_mode & S_IFDIR) != 0));
++             && (juce_stat (fullPath, info) && ((info.st_mode & S_IFMT) == S_IFDIR));  // a socket file also has the S_IFDIR bits set
+ }
+ 
+ bool File::exists() const
+diff --git a/modules/juce_core/network/juce_Socket.cpp b/modules/juce_core/network/juce_Socket.cpp
+index e20c598..87bdd08 100644
+--- a/modules/juce_core/network/juce_Socket.cpp
++++ b/modules/juce_core/network/juce_Socket.cpp
+@@ -108,7 +108,8 @@ namespace SocketHelpers
+         return result;
+     }
+ 
+-    static bool resetSocketOptions (SocketHandle handle, bool isDatagram, bool allowBroadcast, const SocketOptions& options) noexcept
++    static bool resetSocketOptions (SocketHandle handle, bool isDatagram, bool allowBroadcast, const SocketOptions& options,
++                                    bool isUnixDomain = false) noexcept
+     {
+         auto getCurrentBufferSizeWithMinimum = [handle] (int property)
+         {
+@@ -127,13 +128,14 @@ namespace SocketHelpers
+                 && setOption (handle, SO_RCVBUF, receiveBufferSize)
+                 && setOption (handle, SO_SNDBUF, sendBufferSize)
+                 && (isDatagram ? ((! allowBroadcast) || setOption (handle, SO_BROADCAST, (int) 1))
+-                               : setOption (handle, IPPROTO_TCP, TCP_NODELAY, (int) 1));
++                               : (isUnixDomain || setOption (handle, IPPROTO_TCP, TCP_NODELAY, (int) 1)));
+     }
+ 
+     static void closeSocket (std::atomic<int>& handle,
+                              [[maybe_unused]] CriticalSection& readLock,
+                              [[maybe_unused]] bool isListener,
+                              [[maybe_unused]] int portNumber,
++                             const File& domainFile,
+                              std::atomic<bool>& connected) noexcept
+     {
+         const auto h = (SocketHandle) handle.load();
+@@ -141,8 +143,13 @@ namespace SocketHelpers
+ 
+        #if JUCE_WINDOWS
+         if (h != invalidSocket || connected)
++        {
+             closesocket (h);
+ 
++            if (isListener && domainFile != File())
++                domainFile.deleteFile();
++        }
++
+         // make sure any read process finishes before we delete the socket
+         CriticalSection::ScopedLockType lock (readLock);
+         connected = false;
+@@ -155,7 +162,11 @@ namespace SocketHelpers
+             {
+                 // need to do this to interrupt the accept() function
+                 StreamingSocket temp;
+-                temp.connect (IPAddress::local().toString(), portNumber, 1000);
++
++                if (domainFile != File())
++                    temp.connect (domainFile, 1000);
++                else
++                    temp.connect (IPAddress::local().toString(), portNumber, 1000);
+             }
+         }
+ 
+@@ -178,6 +189,10 @@ namespace SocketHelpers
+                 CriticalSection::ScopedLockType lock (readLock);
+               #endif
+             }
++
++            // the socket file would otherwise stay around and make the next bind fail
++            if (isListener && domainFile != File())
++                domainFile.deleteFile();
+         }
+        #endif
+     }
+@@ -198,6 +213,54 @@ namespace SocketHelpers
+         return ::bind (handle, (struct sockaddr*) &addr, sizeof (addr)) >= 0;
+     }
+ 
++    static bool bindSocket6 (SocketHandle handle, int port, const String& address) noexcept
++    {
++        if (handle == invalidSocket || ! isValidPortNumber (port))
++            return false;
++
++        struct sockaddr_in6 addr;
++        zerostruct (addr);
++
++        addr.sin6_family = AF_INET6;
++        addr.sin6_port = htons ((uint16) port);
++
++        if (address.isNotEmpty())
++        {
++            if (inet_pton (AF_INET6, address.toRawUTF8(), &addr.sin6_addr) != 1)
++                return false;
++        }
++        else
++        {
++            addr.sin6_addr = in6addr_any;
++        }
++
++        return ::bind (handle, (struct sockaddr*) &addr, sizeof (addr)) >= 0;
++    }
++
++    static bool makeUnixAddress (struct sockaddr_un& addr, const File& path) noexcept
++    {
++        zerostruct (addr);
++        addr.sun_family = AF_UNIX;
++
++        auto spath = path.getFullPathName().toStdString();
++
++        if (spath.size() >= sizeof (addr.sun_path))
++            return false;
++
++        std::memcpy (addr.sun_path, spath.c_str(), spath.size());
++        return true;
++    }
++
++    static bool bindSocket (SocketHandle handle, const File& path) noexcept
++    {
++        struct sockaddr_un addr;
++
++        if (handle == invalidSocket || ! makeUnixAddress (addr, path))
++            return false;
++
++        return ::bind (handle, (struct sockaddr*) &addr, sizeof (addr)) >= 0;
++    }
++
+     static int getBoundPort (SocketHandle handle) noexcept
+     {
+         if (handle != invalidSocket)
+@@ -212,13 +275,32 @@ namespace SocketHelpers
+         return -1;
+     }
+ 
++    static String getAddressString (const struct sockaddr_storage& addr) noexcept
++    {
++        char buf[INET6_ADDRSTRLEN] = {};
++
++        if (addr.ss_family == AF_INET6)
++        {
++            if (inet_ntop (AF_INET6, &((const struct sockaddr_in6*) &addr)->sin6_addr, buf, sizeof (buf)) != nullptr)
++                return buf;
++
++            return "::";
++        }
++
++        if (inet_ntop (AF_INET, &((const struct sockaddr_in*) &addr)->sin_addr, buf, sizeof (buf)) != nullptr)
++            return buf;
++
++        return "0.0.0.0";
++    }
++
+     static String getConnectedAddress (SocketHandle handle) noexcept
+     {
+-        struct sockaddr_in addr;
++        struct sockaddr_storage addr;
++        zerostruct (addr);
+         socklen_t len = sizeof (addr);
+ 
+         if (getpeername (handle, (struct sockaddr*) &addr, &len) >= 0)
+-            return inet_ntoa (addr.sin_addr);
++            return getAddressString (addr);
+ 
+         return "0.0.0.0";
+     }
+@@ -468,6 +550,55 @@ namespace SocketHelpers
+         return success;
+     }
+ 
++    static bool connectSocket (std::atomic<int>& handle,
++                               CriticalSection& readLock,
++                               const File& path,
++                               int timeOutMillisecs,
++                               const SocketOptions& options) noexcept
++    {
++        struct sockaddr_un addr;
++
++        if (! makeUnixAddress (addr, path))
++            return false;
++
++        auto newHandle = socket (AF_UNIX, SOCK_STREAM, 0);
++
++        if (newHandle == invalidSocket)
++            return false;
++
++        setSocketBlockingState (newHandle, false);
++        auto result = ::connect (newHandle, (struct sockaddr*) &addr, sizeof (addr));
++        bool success = (result >= 0);
++
++        if (! success)
++        {
++           #if JUCE_WINDOWS
++            if (result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
++           #else
++            if (errno == EINPROGRESS)
++           #endif
++            {
++                std::atomic<int> cvHandle { (int) newHandle };
++                success = waitForReadiness (cvHandle, readLock, false, timeOutMillisecs) == 1;
++            }
++        }
++
++        if (success)
++        {
++            setSocketBlockingState (newHandle, true);
++            resetSocketOptions (newHandle, false, false, options, true);
++            handle = (int) newHandle;
++            return true;
++        }
++
++       #if JUCE_WINDOWS
++        closesocket (newHandle);
++       #else
++        ::close (newHandle);
++       #endif
++        return false;
++    }
++
+     static void makeReusable (int handle) noexcept
+     {
+         setOption ((SocketHandle) handle, SO_REUSEADDR, (int) 1);
+@@ -511,6 +642,16 @@ StreamingSocket::StreamingSocket (const String& host, int portNum, int h, const
+     SocketHelpers::resetSocketOptions ((SocketHandle) h, false, false, options);
+ }
+ 
++StreamingSocket::StreamingSocket (const File& path, int h, const SocketOptions& optionsIn)
++    : options (optionsIn),
++      domainFile (path),
++      handle (h),
++      connected (true)
++{
++    SocketHelpers::initSockets();
++    SocketHelpers::resetSocketOptions ((SocketHandle) h, false, false, options, true);
++}
++
+ StreamingSocket::~StreamingSocket()
+ {
+     close();
+@@ -590,11 +731,41 @@ bool StreamingSocket::connect (const String& remoteHostName, int remotePortNumbe
+     return true;
+ }
+ 
++bool StreamingSocket::connect (const File& path, int timeOutMillisecs)
++{
++    if (isListener)
++    {
++        // a listener socket can't connect to another one!
++        jassertfalse;
++        return false;
++    }
++
++    if (connected)
++        close();
++
++    domainFile = path;
++    isListener = false;
++
++    connected = SocketHelpers::connectSocket (handle, readLock, path, timeOutMillisecs, options);
++
++    if (! connected)
++        return false;
++
++    if (! SocketHelpers::resetSocketOptions ((SocketHandle) handle.load(), false, false, options, true))
++    {
++        close();
++        return false;
++    }
++
++    return true;
++}
++
+ void StreamingSocket::close()
+ {
+     if (handle >= 0)
+-        SocketHelpers::closeSocket (handle, readLock, isListener, portNumber, connected);
++        SocketHelpers::closeSocket (handle, readLock, isListener, portNumber, domainFile, connected);
+ 
++    domainFile = File();
+     hostName.clear();
+     portNumber = 0;
+     handle = -1;
+@@ -633,6 +804,63 @@ bool StreamingSocket::createListener (int newPortNumber, const String& localHost
+     return false;
+ }
+ 
++bool StreamingSocket::createListener6 (int newPortNumber, const String& localHostName, bool ipv6Only)
++{
++    jassert (SocketHelpers::isValidPortNumber (newPortNumber));
++
++    if (connected)
++        close();
++
++    hostName = "listener";
++    portNumber = newPortNumber;
++    isListener = true;
++
++    handle = (int) socket (AF_INET6, SOCK_STREAM, 0);
++
++    if (handle < 0)
++        return false;
++
++   #if ! JUCE_WINDOWS // on windows, adding this option produces behaviour different to posix
++    SocketHelpers::makeReusable (handle);
++   #endif
++
++    SocketHelpers::setOption ((SocketHandle) handle.load(), IPPROTO_IPV6, IPV6_V6ONLY, (int) ipv6Only);
++
++    if (SocketHelpers::bindSocket6 ((SocketHandle) handle.load(), portNumber, localHostName)
++         && listen ((SocketHandle) handle.load(), SOMAXCONN) >= 0)
++    {
++        connected = true;
++        return true;
++    }
++
++    close();
++    return false;
++}
++
++bool StreamingSocket::createListener (const File& path)
++{
++    if (connected)
++        close();
++
++    domainFile = path;
++    isListener = true;
++
++    handle = (int) socket (AF_UNIX, SOCK_STREAM, 0);
++
++    if (handle < 0)
++        return false;
++
++    if (SocketHelpers::bindSocket ((SocketHandle) handle.load(), path)
++         && listen ((SocketHandle) handle.load(), SOMAXCONN) >= 0)
++    {
++        connected = true;
++        return true;
++    }
++
++    close();
++    return false;
++}
++
+ StreamingSocket* StreamingSocket::waitForNextConnection() const
+ {
+     // To call this method, you first have to use createListener() to
+@@ -646,8 +874,12 @@ StreamingSocket* StreamingSocket::waitForNextConnection() const
+         auto newSocket = (int) accept ((SocketHandle) handle.load(), (struct sockaddr*) &address, &len);
+ 
+         if (newSocket >= 0 && connected)
+-            return new StreamingSocket (inet_ntoa (((struct sockaddr_in*) &address)->sin_addr),
+-                                        portNumber, newSocket, options);
++        {
++            if (domainFile != File())
++                return new StreamingSocket (domainFile, newSocket, options);
++
++            return new StreamingSocket (SocketHelpers::getAddressString (address), portNumber, newSocket, options);
++        }
+     }
+ 
+     return nullptr;
+@@ -658,6 +890,9 @@ bool StreamingSocket::isLocal() const noexcept
+     if (! isConnected())
+         return false;
+ 
++    if (domainFile != File())
++        return true;
++
+     IPAddress currentIP (SocketHelpers::getConnectedAddress ((SocketHandle) handle.load()));
+ 
+     for (auto& a : IPAddress::getAllAddresses())
+@@ -701,7 +936,7 @@ void DatagramSocket::shutdown()
+     handle = -1;
+ 
+     std::atomic<bool> connected { false };
+-    SocketHelpers::closeSocket (handleCopy, readLock, false, 0, connected);
++    SocketHelpers::closeSocket (handleCopy, readLock, false, 0, File(), connected);
+ 
+     isBound = false;
+ }
+diff --git a/modules/juce_core/network/juce_Socket.h b/modules/juce_core/network/juce_Socket.h
+index 012bbc6..523d2b5 100644
+--- a/modules/juce_core/network/juce_Socket.h
++++ b/modules/juce_core/network/juce_Socket.h
+@@ -167,6 +167,14 @@ public:
+                   int remotePortNumber,
+                   int timeOutMillisecs = 3000);
+ 
++    /** Tries to connect the socket to a unix domain socket path.
++
++        @returns  true if it succeeds, false if otherwise
++        @see isConnected
++    */
++    bool connect (const File& path,
++                  int timeOutMillisecs = 3000);
++
+     /** True if the socket is currently connected. */
+     bool isConnected() const noexcept                           { return connected; }
+ 
+@@ -237,6 +245,18 @@ public:
+     */
+     bool createListener (int portNumber, const String& localHostName = String());
+ 
++    /** Like createListener(), but listens on an IPv6 socket.
++
++        @param ipv6Only  if true, only IPv6 connections are accepted, otherwise IPv4 clients
++                         can connect via mapped addresses (dual-stack)
++    */
++    bool createListener6 (int portNumber, const String& localHostName = String(), bool ipv6Only = false);
++
++    /** Puts this socket into "listener" mode on a unix domain socket path.
++        The socket file is removed again when the listener is closed.
++    */
++    bool createListener (const File& path);
++
+     /** When in "listener" mode, this waits for a connection and spawns it as a new
+         socket.
+ 
+@@ -252,11 +272,13 @@ private:
+     //==============================================================================
+     SocketOptions options;
+     String hostName;
++    File domainFile;
+     std::atomic<int> portNumber { 0 }, handle { -1 };
+     std::atomic<bool> connected { false }, isListener { false };
+     mutable CriticalSection readLock;
+ 
+     StreamingSocket (const String& hostname, int portNumber, int handle, const SocketOptions& options);
++    StreamingSocket (const File& path, int handle, const SocketOptions& options);
+ 
+     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StreamingSocket)
+ };
+diff --git a/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp b/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp
+index 499c1bb..9f42a76 100644
+--- a/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp
++++ b/modules/juce_events/interprocess/juce_ConnectedChildProcess.cpp
+@@ -101,12 +101,12 @@ private:
+ struct ChildProcessCoordinator::Connection final : public InterprocessConnection,
+                                                    private ChildProcessPingThread
+ {
+-    Connection (ChildProcessCoordinator& m, const String& pipeName, int timeout)
++    Connection (ChildProcessCoordinator& m, const String& pipeName, int readTimeout, int pingTimeout)
+         : InterprocessConnection (false, magicCoordWorkerConnectionHeader),
+-          ChildProcessPingThread (timeout),
++          ChildProcessPingThread (pingTimeout),
+           owner (m)
+     {
+-        createPipe (pipeName, timeoutMs);
++        createPipe (pipeName, readTimeout);
+     }
+ 
+     ~Connection() override
+@@ -164,7 +164,8 @@ bool ChildProcessCoordinator::sendMessageToWorker (const MemoryBlock& mb)
+ }
+ 
+ bool ChildProcessCoordinator::launchWorkerProcess (const File& executable, const String& commandLineUniqueID,
+-                                                   int timeoutMs, int streamFlags)
++                                                   const StringArray& customArgs, int readTimeoutMs, int pingTimeoutMs,
++                                                   int streamFlags)
+ {
+     killWorkerProcess();
+ 
+@@ -173,6 +174,7 @@ bool ChildProcessCoordinator::launchWorkerProcess (const File& executable, const
+     StringArray args;
+     args.add (executable.getFullPathName());
+     args.add (getCommandLinePrefix (commandLineUniqueID) + pipeName);
++    args.addArray (customArgs);
+ 
+     childProcess = [&]() -> std::shared_ptr<ChildProcess>
+     {
+@@ -189,7 +191,8 @@ bool ChildProcessCoordinator::launchWorkerProcess (const File& executable, const
+ 
+     if (childProcess != nullptr)
+     {
+-        connection.reset (new Connection (*this, pipeName, timeoutMs <= 0 ? defaultTimeoutMs : timeoutMs));
++        connection.reset (new Connection (*this, pipeName, readTimeoutMs <= 0 ? defaultTimeoutMs : readTimeoutMs,
++                                          pingTimeoutMs <= 0 ? defaultTimeoutMs : pingTimeoutMs));
+ 
+         if (connection->isConnected())
+         {
+@@ -213,6 +216,10 @@ void ChildProcessCoordinator::killWorkerProcess()
+         connection.reset();
+     }
+ 
++    // Avoid zombies!
++    if (childProcess != nullptr)
++        childProcess->waitForProcessToFinish (100);
++
+     childProcess.reset();
+ }
+ 
+@@ -220,12 +227,12 @@ void ChildProcessCoordinator::killWorkerProcess()
+ struct ChildProcessWorker::Connection final : public InterprocessConnection,
+                                               private ChildProcessPingThread
+ {
+-    Connection (ChildProcessWorker& p, const String& pipeName, int timeout)
++    Connection (ChildProcessWorker& p, const String& pipeName, int readTimeout, int pingTimeout)
+         : InterprocessConnection (false, magicCoordWorkerConnectionHeader),
+-          ChildProcessPingThread (timeout),
++          ChildProcessPingThread (pingTimeout),
+           owner (p)
+     {
+-        connectToPipe (pipeName, timeoutMs);
++        connectToPipe (pipeName, readTimeout);
+     }
+ 
+     ~Connection() override
+@@ -290,7 +297,7 @@ bool ChildProcessWorker::sendMessageToCoordinator (const MemoryBlock& mb)
+ 
+ bool ChildProcessWorker::initialiseFromCommandLine (const String& commandLine,
+                                                     const String& commandLineUniqueID,
+-                                                    int timeoutMs)
++                                                    int readTimeoutMs, int pingTimeoutMs)
+ {
+     auto prefix = getCommandLinePrefix (commandLineUniqueID);
+ 
+@@ -301,7 +308,8 @@ bool ChildProcessWorker::initialiseFromCommandLine (const String& commandLine,
+ 
+         if (pipeName.isNotEmpty())
+         {
+-            connection.reset (new Connection (*this, pipeName, timeoutMs <= 0 ? defaultTimeoutMs : timeoutMs));
++            connection.reset (new Connection (*this, pipeName, readTimeoutMs <= 0 ? defaultTimeoutMs : readTimeoutMs,
++                                              pingTimeoutMs <= 0 ? defaultTimeoutMs : pingTimeoutMs));
+ 
+             if (connection->isConnected())
+                 connection->startPinging();
+diff --git a/modules/juce_events/interprocess/juce_ConnectedChildProcess.h b/modules/juce_events/interprocess/juce_ConnectedChildProcess.h
+index af3f527..a975e63 100644
+--- a/modules/juce_events/interprocess/juce_ConnectedChildProcess.h
++++ b/modules/juce_events/interprocess/juce_ConnectedChildProcess.h
+@@ -85,7 +85,7 @@ public:
+     */
+     bool initialiseFromCommandLine (const String& commandLine,
+                                     const String& commandLineUniqueID,
+-                                    int timeoutMs = 0);
++                                    int readTimeoutMs = 0, int pingTimeoutMs = 0);
+ 
+     //==============================================================================
+     /** This will be called to deliver messages from the coordinator process.
+@@ -183,16 +183,21 @@ public:
+     */
+     bool launchWorkerProcess (const File& executableToLaunch,
+                               const String& commandLineUniqueID,
+-                              int timeoutMs = 0,
++                              const StringArray& customArgs,
++                              int readTimeoutMs = 0,
++                              int pingTimeoutMs = 0,
+                               int streamFlags = ChildProcess::wantStdOut | ChildProcess::wantStdErr);
+ 
+     [[deprecated ("Replaced by launchWorkerProcess.")]]
+     bool launchSlaveProcess (const File& executableToLaunch,
+                              const String& commandLineUniqueID,
+-                             int timeoutMs = 0,
++                             const StringArray& customArgs,
++                             int readTimeoutMs = 0,
++                             int pingTimeoutMs = 0,
+                              int streamFlags = ChildProcess::wantStdOut | ChildProcess::wantStdErr)
+     {
+-        return launchWorkerProcess (executableToLaunch, commandLineUniqueID, timeoutMs, streamFlags);
++        return launchWorkerProcess (executableToLaunch, commandLineUniqueID, customArgs, readTimeoutMs, pingTimeoutMs,
++                                    streamFlags);
+     }
+ 
+     /** Sends a kill message to the worker, and disconnects from it.
+diff --git a/modules/juce_events/interprocess/juce_InterprocessConnection.cpp b/modules/juce_events/interprocess/juce_InterprocessConnection.cpp
+index eb91f47..32ef46f 100644
+--- a/modules/juce_events/interprocess/juce_InterprocessConnection.cpp
++++ b/modules/juce_events/interprocess/juce_InterprocessConnection.cpp
+@@ -123,6 +123,23 @@ bool InterprocessConnection::connectToSocket (const String& hostName,
+     return false;
+ }
+ 
++bool InterprocessConnection::connectToSocket (const File& path,
++                                              int timeOutMillisecs)
++{
++    disconnect();
++
++    auto s = std::make_unique<StreamingSocket>();
++
++    if (s->connect (path, timeOutMillisecs))
++    {
++        const ScopedWriteLock sl (pipeAndSocketLock);
++        initialiseWithSocket (std::move (s));
++        return true;
++    }
++
++    return false;
++}
++
+ bool InterprocessConnection::connectToPipe (const String& pipeName, int timeoutMs)
+ {
+     disconnect();
+diff --git a/modules/juce_events/interprocess/juce_InterprocessConnection.h b/modules/juce_events/interprocess/juce_InterprocessConnection.h
+index de6e0f9..903d793 100644
+--- a/modules/juce_events/interprocess/juce_InterprocessConnection.h
++++ b/modules/juce_events/interprocess/juce_InterprocessConnection.h
+@@ -104,6 +104,15 @@ public:
+                           int portNumber,
+                           int timeOutMillisecs);
+ 
++    /** Tries to connect this object to a (unix domain) socket.
++
++        @param path                 the path of the unix domain socket
++        @param timeOutMillisecs     how long to keep trying before giving up
++        @returns true if the connection is established successfully
++    */
++    bool connectToSocket (const File& path,
++                          int timeOutMillisecs);
++
+     /** Tries to connect the object to an existing named pipe.
+ 
+         For this to work, another process on the same computer must already have opened
+diff --git a/modules/juce_events/interprocess/juce_InterprocessConnectionServer.cpp b/modules/juce_events/interprocess/juce_InterprocessConnectionServer.cpp
+index a016822..8c48547 100644
+--- a/modules/juce_events/interprocess/juce_InterprocessConnectionServer.cpp
++++ b/modules/juce_events/interprocess/juce_InterprocessConnectionServer.cpp
+@@ -61,6 +61,22 @@ bool InterprocessConnectionServer::beginWaitingForSocket (const int portNumber,
+     return false;
+ }
+ 
++bool InterprocessConnectionServer::beginWaitingForSocket (const File& path)
++{
++    stop();
++
++    socket.reset (new StreamingSocket());
++
++    if (socket->createListener (path))
++    {
++        startThread();
++        return true;
++    }
++
++    socket.reset();
++    return false;
++}
++
+ void InterprocessConnectionServer::stop()
+ {
+     signalThreadShouldExit();
+diff --git a/modules/juce_events/interprocess/juce_InterprocessConnectionServer.h b/modules/juce_events/interprocess/juce_InterprocessConnectionServer.h
+index de02589..9dc8c5e 100644
+--- a/modules/juce_events/interprocess/juce_InterprocessConnectionServer.h
++++ b/modules/juce_events/interprocess/juce_InterprocessConnectionServer.h
+@@ -79,6 +79,13 @@ public:
+     */
+     bool beginWaitingForSocket (int portNumber, const String& bindAddress = String());
+ 
++    /** Starts an internal thread which listens on the given path (unix domain socket).
++
++        @param path   The unix domain path on which the server will listen for connections
++        @see createConnectionObject, stop
++    */
++    bool beginWaitingForSocket (const File& path);
++
+     /** Terminates the listener thread, if it's active.
+ 
+         @see beginWaitingForSocket

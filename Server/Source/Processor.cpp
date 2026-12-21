@@ -307,13 +307,7 @@ std::shared_ptr<AudioPluginInstance> Processor::loadPlugin(const PluginDescripti
     traceScope();
     String err2;
     AudioPluginFormatManager plugmgr;
-    plugmgr.addDefaultFormats();
-#if JUCE_PLUGINHOST_LV2
-    if (plugdesc.pluginFormatName == "LV2") {
-        AudioPluginFormat* fmt = new LV2PluginFormat();
-        plugmgr.addFormat(fmt);
-    }
-#endif
+    addDefaultFormatsToManager(plugmgr);
     std::shared_ptr<AudioPluginInstance> inst;
     runOnMsgThreadSync([&] {
         traceScope();

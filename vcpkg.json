@@ -1,20 +1,15 @@
 {
   "name" : "audiogridder",
   "version-string" : "1.0.0",
-  "builtin-baseline" : "64ca152891d6ab135c6c27881e7eb0ac2fa15bba",
-  "dependencies" : [ {
-    "name" : "boost",
-    "version>=" : "1.83.0#1"
-  }, {
-    "name" : "libwebp",
-    "version>=" : "1.3.2"
-  },
-  "ffmpeg"
-  ],
-  "overrides": [
+  "builtin-baseline" : "32d5200ff344b4a88d2a9140853cc48b56388748",
+  "dependencies" : [
+    "boost-lockfree",
+    "boost-program-options",
+    "libwebp",
     {
-      "name": "ffmpeg",
-      "version": "6.0"
+      "name" : "ffmpeg",
+      "default-features" : false,
+      "features" : [ "avcodec", "avdevice", "avfilter", "avformat", "swresample", "swscale", "webp" ]
     }
   ]
 }

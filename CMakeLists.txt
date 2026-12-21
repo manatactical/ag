@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ set(AG_AAX_SDK_DEFAULT "${AG_SDKS_ROOT}/aax-sdk")
 set(AG_AAX_SDK ${AG_AAX_SDK_DEFAULT} CACHE STRING "AAX SDK Folder")
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  set(AG_MACOS_TARGET 10.8 CACHE STRING "macOS target, default is 10.8")
+  set(AG_MACOS_TARGET 15.0 CACHE STRING "macOS target, default is 15.0")
   set(CMAKE_OSX_DEPLOYMENT_TARGET ${AG_MACOS_TARGET})
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -stdlib=libc++")
   set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
@@ -71,21 +71,47 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${CMAKE_BINARY_DIR}/bin)
 
-set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
+if(AG_DEPS_ROOT)
+  # Prebuilt dependencies are located with our own find modules. Without AG_DEPS_ROOT the
+  # dependencies come from vcpkg (see vcpkg.json), which ships its own FFmpeg find logic.
+  set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(AG_ENABLE_CODE_SIGNING OFF)
 endif()
 
-find_package(FFmpeg REQUIRED)
-find_package(WebP REQUIRED)
-if(AG_WITH_TRACEREADER)
-  find_package(Boost 1.73.0 REQUIRED COMPONENTS program_options)
+if(AG_DEPS_ROOT)
+  find_package(FFmpeg REQUIRED)
+  find_package(WebP REQUIRED)
+  if(AG_WITH_TRACEREADER)
+    find_package(Boost 1.73.0 REQUIRED COMPONENTS program_options)
+  else()
+    find_package(Boost 1.73.0 REQUIRED)
+  endif()
 else()
-  find_package(Boost 1.73.0 REQUIRED)
+  find_package(FFMPEG REQUIRED)
+  # libwebp is only used through FFmpeg, whose vcpkg find wrapper already pulls it in
+  if(AG_WITH_TRACEREADER)
+    find_package(Boost REQUIRED COMPONENTS program_options)
+  else()
+    find_package(Boost REQUIRED)
+  endif()
 endif()
 
-add_subdirectory(JUCE)
+# Upstream JUCE plus the AudioGridder changes (unix domain sockets, child process args, AU channel info)
+include(FetchContent)
+find_package(Git REQUIRED)
+FetchContent_Declare(JUCE
+  GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+  GIT_TAG 9.0.7
+  GIT_SHALLOW TRUE
+  # a patched working tree must not be touched again by git on re-configure
+  UPDATE_DISCONNECTED TRUE
+  PATCH_COMMAND ${CMAKE_COMMAND} -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+                -DPATCH_FILE=${CMAKE_SOURCE_DIR}/cmake/patches/juce-9.0.7-audiogridder.patch
+                -P ${CMAKE_SOURCE_DIR}/cmake/patches/apply.cmake)
+FetchContent_MakeAvailable(JUCE)
 
 if(AG_SDKS_ROOT)
   juce_set_vst2_sdk_path(${AG_VST2_SDK})
@@ -355,7 +381,6 @@ endif()
 if(AG_WITH_TRACEREADER)
   message(STATUS "Tracereader enabled.")
   add_executable(tracereader "${CMAKE_CURRENT_SOURCE_DIR}/Common/Source/TraceReader.cpp")
-  target_compile_features(tracereader PRIVATE cxx_std_14)
   target_compile_options(tracereader PRIVATE "-fvisibility=hidden")
   target_link_libraries(tracereader ${Boost_LIBRARIES})
   if(AG_ENABLE_DEBUG_COPY_STEP)

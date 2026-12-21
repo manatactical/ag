@@ -11,7 +11,11 @@
 
 #include "WindowHelper.hpp"
 
-#include <juce_graphics/native/juce_mac_CoreGraphicsHelpers.h>
+// The JUCE internal helper header is gone, so flip the rect here (Cocoa has a bottom left origin)
+static NSRect flippedScreenRect(NSRect r) {
+    r.origin.y = [[NSScreen screens] firstObject].frame.size.height - (r.origin.y + r.size.height);
+    return r;
+}
 
 namespace e47 {
 namespace WindowHelper {
@@ -28,7 +32,7 @@ juce::Rectangle<int> getWindowScreenBounds(juce::Component* c) {
     return {};
 }
 
-}
+}  // namespace WindowHelper
 }  // namespace e47
 
 #endif

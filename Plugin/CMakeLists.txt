@@ -67,8 +67,6 @@ macro(ag_add_plugin type)
     JUCE_DISABLE_AUDIOPROCESSOR_BEGIN_END_GESTURE_CHECKING
     JUCE_DISABLE_ASSERTIONS)
 
-  target_compile_features(AudioGridder${type} PRIVATE cxx_std_14)
-
   target_link_libraries(AudioGridder${type}
     PRIVATE
     juce::juce_audio_plugin_client

@@ -23,8 +23,6 @@ macro(ag_add_testrunner type)
     ${AG_SOURCES_TESTS}
     ${AG_SOURCES_COMMON})
 
-  target_compile_features(${BINNAME} PRIVATE cxx_std_14)
-
   target_compile_definitions(${BINNAME}
     PRIVATE
     JUCE_USE_CURL=0
