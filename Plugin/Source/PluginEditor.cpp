@@ -402,10 +402,12 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
         };
         auto deleteFn = [this, idx, active] {
             traceScope();
+            Component::SafePointer<PluginEditor> self(this);
             if (!m_processor.getConfirmDelete() ||
-                AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Delete",
-                                             "Are you sure to delete >" + m_processor.getLoadedPlugin(idx).name + "< ?",
-                                             "Yes", "No")) {
+                (AlertWindow::showOkCancelBox(
+                     AlertWindow::QuestionIcon, "Delete",
+                     "Are you sure to delete >" + m_processor.getLoadedPlugin(idx).name + "< ?", "Yes", "No") &&
+                 self != nullptr)) {
                 m_processor.unloadPlugin(idx);
                 int i = 0;
                 for (auto it = m_pluginButtons.begin(); it < m_pluginButtons.end(); it++) {
@@ -1027,8 +1029,11 @@ void PluginEditor::showServerMenu() {
     subm.addItem("Add", [this] {
         traceScope();
         auto w = new NewServerWindow((float)(getScreenX() + 2), (float)(getScreenY() + 30));
-        w->onOk([this](String server) {
+        w->onOk([this, self = Component::SafePointer<PluginEditor>(this)](String server) {
             traceScope();
+            if (self == nullptr) {
+                return;
+            }
             m_processor.addServer(server);
             m_processor.setActiveServer(server);
             m_processor.saveConfig();
@@ -1053,18 +1058,25 @@ void PluginEditor::showSettingsMenu() {
 #if !JucePlugin_IsSynth && !JucePlugin_IsMidiEffect
     subm.addItem("Make Default", [this] {
         traceScope();
-        if (m_processor.hasDefaultPreset() &&
-            AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Replace",
-                                         "Are you sure you want to replace your existing default preset?", "Yes",
-                                         "No")) {
+        if (m_processor.hasDefaultPreset()) {
+            // the editor can be closed while the modal loop runs
+            Component::SafePointer<PluginEditor> self(this);
+            if (!AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Replace",
+                                              "Are you sure you want to replace your existing default preset?", "Yes",
+                                              "No") ||
+                self == nullptr) {
+                return;
+            }
             m_processor.resetPresetDefault();
         }
         m_processor.storePresetDefault();
     });
     subm.addItem("Reset Default", m_processor.hasDefaultPreset(), false, [this] {
         traceScope();
+        Component::SafePointer<PluginEditor> self(this);
         if (AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Reset",
-                                         "Are you sure you want to delete your default settings?", "Yes", "No")) {
+                                         "Are you sure you want to delete your default settings?", "Yes", "No") &&
+            self != nullptr) {
             m_processor.resetPresetDefault();
         }
     });

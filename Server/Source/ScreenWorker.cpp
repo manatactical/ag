@@ -120,10 +120,6 @@ void ScreenWorker::runNative() {
                 logln("resetting editor window");
                 runOnMsgThreadAsync([this] {
                     traceScope();
-                    getApp()->resetEditor(m_currentTid);
-                });
-                runOnMsgThreadAsync([this] {
-                    traceScope();
                     getApp()->restartEditor(m_currentTid);
                 });
             } else {
