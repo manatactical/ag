@@ -80,7 +80,9 @@ if(AG_DEPS_ROOT)
   find_package(WebP REQUIRED)
 else()
   find_package(FFMPEG REQUIRED)
-  # libwebp is only used through FFmpeg, whose vcpkg find wrapper already pulls it in
+  # the plugin decodes with libwebp alone, the server uses it through FFmpeg
+  find_package(WebP CONFIG REQUIRED)
+  set(WEBP_LIBRARIES WebP::webp)
 endif()
 
 # Upstream JUCE plus the AudioGridder changes (unix domain sockets, child process args, AU channel info)

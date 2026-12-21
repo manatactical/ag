@@ -114,7 +114,7 @@ void ProcessorWindow::updateScreenCaptureArea() {
     auto rect = getScreenCaptureRect();
     if (!rect.isEmpty()) {
         if (auto rec = ScreenRecorder::getInstance()) {
-            if (rec->isRecording() && m_screenCaptureRect != rect &&
+            if (rec->isOwner(this) && m_screenCaptureRect != rect &&
                 (m_processor->isClient() || (m_processor->hasEditor() && nullptr != m_editor))) {
                 traceln("updating area");
                 m_screenCaptureRect = rect;

@@ -444,20 +444,20 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
     runOnMsgThreadAsync([this, ev] {
         traceScope();
         if (m_activeEditorIdx > -1) {
-            auto point = getApp()->localPointToGlobal(getThreadId(), Point<float>(ev.x, ev.y));
+            auto point = getApp()->localPointToGlobal(getThreadId(), {ev.x, ev.y});
+            uint64_t flags = 0;
+            if (ev.isShiftDown) {
+                setShiftKey(flags);
+            }
+            if (ev.isCtrlDown) {
+                setControlKey(flags);
+            }
+            if (ev.isAltDown) {
+                setAltKey(flags);
+            }
             if (ev.type == MouseEvType::WHEEL) {
-                mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth);
+                mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
             } else {
-                uint64_t flags = 0;
-                if (ev.isShiftDown) {
-                    setShiftKey(flags);
-                }
-                if (ev.isCtrlDown) {
-                    setControlKey(flags);
-                }
-                if (ev.isAltDown) {
-                    setAltKey(flags);
-                }
                 mouseEvent(ev.type, point.x, point.y, flags);
             }
         }
@@ -473,27 +473,10 @@ void Worker::handleMessage(std::shared_ptr<Message<Key>> msg) {
             auto num = pPLD(msg).getKeyCount();
             uint16_t key = 0;
             uint64_t flags = 0;
-            for (int i = 0; i < num; i++) {
-                if (isShiftKey(codes[i])) {
-                    setShiftKey(flags);
-                } else if (isControlKey(codes[i])) {
-                    setControlKey(flags);
-                } else if (isAltKey(codes[i])) {
-                    setAltKey(flags);
-                } else if (isCopyKey(codes[i])) {
-                    setCopyKeys(key, flags);
-                } else if (isPasteKey(codes[i])) {
-                    setPasteKeys(key, flags);
-                } else if (isCutKey(codes[i])) {
-                    setCutKeys(key, flags);
-                } else if (isSelectAllKey(codes[i])) {
-                    setSelectAllKeys(key, flags);
-                } else {
-                    key = codes[i];
-                }
+            if (decodeKeys(codes, num, key, flags)) {
+                keyEventDown(key, flags);
+                keyEventUp(key, flags);
             }
-            keyEventDown(key, flags);
-            keyEventUp(key, flags);
         }
     });
 }
@@ -596,7 +579,10 @@ void Worker::handleMessage(std::shared_ptr<Message<GetAllParameterValues>> msg) 
 
 void Worker::handleMessage(std::shared_ptr<Message<UpdateScreenCaptureArea>> msg) {
     traceScope();
-    getApp()->updateScreenCaptureArea(getThreadId(), pPLD(msg).getNumber());
+    // on the message thread: App holds m_processorsMtx while asking for the editor bounds, which needs that thread
+    runOnMsgThreadAsync([tid = getThreadId(), val = pPLD(msg).getNumber()] {
+        getApp()->updateScreenCaptureArea(tid, val);
+    });
 }
 
 void Worker::handleMessage(std::shared_ptr<Message<Rescan>> msg) {
@@ -791,8 +777,9 @@ bool Worker::KeyWatcher::keyPressed(const KeyPress& kp, Component*) {
             // don't shut down the server
             return true;
         }
-#endif
+        // elsewhere "command" is the control key, which is in the list already
         keysToPress.push_back(getKeyCode("Command"));
+#endif
     }
     if (kp.isKeyCurrentlyDown(KeyPress::escapeKey)) {
         keysToPress.push_back(getKeyCode("Escape"));

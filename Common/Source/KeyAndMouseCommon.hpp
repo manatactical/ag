@@ -9,6 +9,7 @@
 #define KeyAndMouseCommon_hpp
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 enum MouseEvType : uint8_t {
@@ -42,8 +43,8 @@ const std::unordered_map<std::string, int> VKeyMap = {
     {"2", 0x13},          {"3", 0x14},           {"4", 0x15},
     {"6", 0x16},          {"5", 0x17},           {"=", 0x18},
     {"9", 0x19},          {"7", 0x1A},           {"-", 0x1B},
-    {"8", 0x1C},          {"0", 0x1D},           {"{", 0x1E},
-    {"O", 0x1F},          {"U", 0x20},           {"}", 0x21},
+    {"8", 0x1C},          {"0", 0x1D},           {"]", 0x1E},
+    {"O", 0x1F},          {"U", 0x20},           {"[", 0x21},
     {"I", 0x22},          {"P", 0x23},           {"L", 0x25},
     {"J", 0x26},          {"'", 0x27},           {"K", 0x28},
     {";", 0x29},          {"\\", 0x2A},          {",", 0x2B},
@@ -62,13 +63,25 @@ const std::unordered_map<std::string, int> VKeyMap = {
     {"RightArrow", 0x7C}, {"DownArrow", 0x7D},   {"UpArrow", 0x7E},
     {"Numpad0", 0x52},    {"Numpad1", 0x53},     {"Numpad2", 0x54},
     {"Numpad3", 0x55},    {"Numpad4", 0x56},     {"Numpad5", 0x57},
-    {"Numpad6", 0x58},    {"Numpad7", 0x59},     {"Numpad8", 0x5A},
-    {"Numpad9", 0x5B},    {"Numpad*", 0x43},     {"Numpad/", 0x4B},
+    {"Numpad6", 0x58},    {"Numpad7", 0x59},     {"Numpad8", 0x5B},
+    {"Numpad9", 0x5C},    {"Numpad*", 0x43},     {"Numpad/", 0x4B},
     {"Numpad+", 0x45},    {"Numpad-", 0x4E},     {"Numpad=", 0x51},
     {"Numpad.", 0x41},    {"NumpadClear", 0x47}, {"Copy", COPYKEY},
     {"Paste", PASTEKEY},  {"Cut", CUTKEY},       {"SelectAll", SELECTALLKEY}};
 
+// US layout: the symbols typed with shift, and the keys they are on (same order)
+constexpr std::string_view SHIFTED_SYMBOLS = "!@#$%^&*()_+{}|:\"<>?~";
+constexpr std::string_view SHIFTED_SYMBOL_KEYS = "1234567890-=[]\\;',./`";
+static_assert(SHIFTED_SYMBOLS.size() == SHIFTED_SYMBOL_KEYS.size());
+
+static inline bool isShiftedSymbol(const std::string& s) {
+    return s.size() == 1 && SHIFTED_SYMBOLS.find(s[0]) != std::string_view::npos;
+}
+
 static inline uint16_t getKeyCode(std::string s) {
+    if (isShiftedSymbol(s)) {
+        s = SHIFTED_SYMBOL_KEYS[SHIFTED_SYMBOLS.find(s[0])];
+    }
     auto it = VKeyMap.find(s);
     if (it != VKeyMap.end()) {
         return (uint16_t)it->second;

@@ -159,6 +159,8 @@ PluginEditor::PluginEditor(PluginProcessor& p)
 
 PluginEditor::~PluginEditor() {
     traceScope();
+    // first, the receiver thread calls into this editor until the callback is gone
+    m_processor.getClient().setPluginScreenUpdateCallback(nullptr);
     stopAsyncFunctors();
     logln("destroying editor");
     m_positionTracker.reset();
@@ -166,7 +168,6 @@ PluginEditor::~PluginEditor() {
     if (!m_processor.getKeepEditorOpen()) {
         m_processor.hidePlugin();
     }
-    m_processor.getClient().setPluginScreenUpdateCallback(nullptr);
     logln("editor destroyed");
 }
 
@@ -402,10 +403,12 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
         };
         auto deleteFn = [this, idx, active] {
             traceScope();
+            Component::SafePointer<PluginEditor> self(this);
             if (!m_processor.getConfirmDelete() ||
-                AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Delete",
-                                             "Are you sure to delete >" + m_processor.getLoadedPlugin(idx).name + "< ?",
-                                             "Yes", "No")) {
+                (AlertWindow::showOkCancelBox(
+                     AlertWindow::QuestionIcon, "Delete",
+                     "Are you sure to delete >" + m_processor.getLoadedPlugin(idx).name + "< ?", "Yes", "No") &&
+                 self != nullptr)) {
                 m_processor.unloadPlugin(idx);
                 int i = 0;
                 for (auto it = m_pluginButtons.begin(); it < m_pluginButtons.end(); it++) {
@@ -1027,8 +1030,11 @@ void PluginEditor::showServerMenu() {
     subm.addItem("Add", [this] {
         traceScope();
         auto w = new NewServerWindow((float)(getScreenX() + 2), (float)(getScreenY() + 30));
-        w->onOk([this](String server) {
+        w->onOk([this, self = Component::SafePointer<PluginEditor>(this)](String server) {
             traceScope();
+            if (self == nullptr) {
+                return;
+            }
             m_processor.addServer(server);
             m_processor.setActiveServer(server);
             m_processor.saveConfig();
@@ -1053,18 +1059,25 @@ void PluginEditor::showSettingsMenu() {
 #if !JucePlugin_IsSynth && !JucePlugin_IsMidiEffect
     subm.addItem("Make Default", [this] {
         traceScope();
-        if (m_processor.hasDefaultPreset() &&
-            AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Replace",
-                                         "Are you sure you want to replace your existing default preset?", "Yes",
-                                         "No")) {
+        if (m_processor.hasDefaultPreset()) {
+            // the editor can be closed while the modal loop runs
+            Component::SafePointer<PluginEditor> self(this);
+            if (!AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Replace",
+                                              "Are you sure you want to replace your existing default preset?", "Yes",
+                                              "No") ||
+                self == nullptr) {
+                return;
+            }
             m_processor.resetPresetDefault();
         }
         m_processor.storePresetDefault();
     });
     subm.addItem("Reset Default", m_processor.hasDefaultPreset(), false, [this] {
         traceScope();
+        Component::SafePointer<PluginEditor> self(this);
         if (AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Reset",
-                                         "Are you sure you want to delete your default settings?", "Yes", "No")) {
+                                         "Are you sure you want to delete your default settings?", "Yes", "No") &&
+            self != nullptr) {
             m_processor.resetPresetDefault();
         }
     });
@@ -1576,19 +1589,45 @@ void PluginEditor::editPlugin(int idx, int channel) {
     } else {
         auto* p_processor = &m_processor;
         m_wantsScreenUpdates = true;
+        // latest frame not yet picked up by the message thread, shared so that neither thread reaches it through this
+        struct FrameSlot {
+            std::mutex mtx;
+            std::shared_ptr<Image> image;
+            int width = 0, height = 0;
+            bool pending = false;
+        };
+        auto slot = std::make_shared<FrameSlot>();
         m_processor.getClient().setPluginScreenUpdateCallback(
-            [this, idx, p_processor](std::shared_ptr<Image> img, int width, int height) {
+            [this, idx, p_processor, slot](std::shared_ptr<Image> img, int width, int height) {
                 traceScope();
                 if (nullptr != img) {
-                    runOnMsgThreadAsync([this, p_processor, img, width, height] {
+                    {
+                        std::lock_guard<std::mutex> lock(slot->mtx);
+                        slot->image = img;
+                        slot->width = width;
+                        slot->height = height;
+                        // one pending update only: a busy message thread just picks up the latest frame
+                        if (std::exchange(slot->pending, true)) {
+                            return;
+                        }
+                    }
+                    runOnMsgThreadAsync([this, p_processor, slot] {
                         traceScope();
+                        std::shared_ptr<Image> frame;
+                        int w, h;
+                        {
+                            std::lock_guard<std::mutex> lock(slot->mtx);
+                            frame = std::move(slot->image);
+                            w = slot->width;
+                            h = slot->height;
+                            slot->pending = false;
+                        }
                         auto p = dynamic_cast<PluginEditor*>(p_processor->getActiveEditor());
                         if (this == p && m_wantsScreenUpdates) {  // make sure the editor hasn't been closed
                             // relayout only when the screen size changed (or on the first frame)
-                            bool relayout = m_pluginScreenEmpty || m_pluginScreen.getWidth() != width ||
-                                            m_pluginScreen.getHeight() != height;
-                            // copy is required: the decoder mutates its image in place on the next frame
-                            setPluginScreen(img->createCopy(), width, height);
+                            bool relayout = m_pluginScreenEmpty || m_pluginScreen.getWidth() != w ||
+                                            m_pluginScreen.getHeight() != h;
+                            setPluginScreen(*frame, w, h);
                             if (relayout) {
                                 resized();
                             }

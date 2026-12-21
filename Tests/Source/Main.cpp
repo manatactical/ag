@@ -27,6 +27,8 @@
 #include "Common/AudioRingBufferTest.hpp"
 #include "Common/ChannelMapperTest.hpp"
 #include "Common/SpscQueueTest.hpp"
+#include "Plugin/KeyAndMouseTest.hpp"
+#include "Plugin/ImageReaderTest.hpp"
 #endif
 
 namespace e47 {

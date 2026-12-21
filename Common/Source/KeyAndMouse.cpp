@@ -45,7 +45,7 @@ void mouseDoubleClickEventInternal(CGPoint location, CGEventFlags flags) {
     CFRelease(event);
 }
 
-void mouseScrollEventInternal(float deltaX, float deltaY) {
+void mouseScrollEventInternal(float deltaX, float deltaY, CGEventFlags flags) {
     traceScope();
     if (deltaX == 0 && deltaY == 0) {
         return;
@@ -57,6 +57,7 @@ void mouseScrollEventInternal(float deltaX, float deltaY) {
     } else if (deltaY != 0) {
         event = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, (int)lround(deltaY));
     }
+    CGEventSetFlags(event, flags | CGEventGetFlags(event));
     CGEventPost(kCGSessionEventTap, event);
     CFRelease(event);
 }
@@ -163,6 +164,18 @@ void sendKey(WORD vk, bool keyDown, HWND hwnd = NULL) {
     }
 }
 
+void sendModifiers(uint64_t flags, bool keyDown) {
+    if ((flags & FLAG_VK_SHIFT) == FLAG_VK_SHIFT) {
+        sendKey(VK_SHIFT, keyDown);
+    }
+    if ((flags & FLAG_VK_CONTROL) == FLAG_VK_CONTROL) {
+        sendKey(VK_CONTROL, keyDown);
+    }
+    if ((flags & FLAG_VK_MENU) == FLAG_VK_MENU) {
+        sendKey(VK_MENU, keyDown);
+    }
+}
+
 void mouseEventInternal(POINT pos, DWORD evFlags, uint64_t flags) {
     traceScope();
 
@@ -175,32 +188,12 @@ void mouseEventInternal(POINT pos, DWORD evFlags, uint64_t flags) {
     event.mi.dwExtraInfo = NULL;
     event.mi.dwFlags = evFlags;
 
-    // modifiers down
-    if ((flags & FLAG_VK_SHIFT) == FLAG_VK_SHIFT) {
-        sendKey(VK_SHIFT, true);
-    }
-    if ((flags & FLAG_VK_CONTROL) == FLAG_VK_CONTROL) {
-        sendKey(VK_CONTROL, true);
-    }
-    if ((flags & FLAG_VK_MENU) == FLAG_VK_MENU) {
-        sendKey(VK_MENU, true);
-    }
-
+    sendModifiers(flags, true);
     sendInput(&event);
-
-    // modifiers up
-    if ((flags & FLAG_VK_SHIFT) == FLAG_VK_SHIFT) {
-        sendKey(VK_SHIFT, false);
-    }
-    if ((flags & FLAG_VK_CONTROL) == FLAG_VK_CONTROL) {
-        sendKey(VK_CONTROL, false);
-    }
-    if ((flags & FLAG_VK_MENU) == FLAG_VK_MENU) {
-        sendKey(VK_MENU, false);
-    }
+    sendModifiers(flags, false);
 }
 
-void mouseScrollEventInternal(POINT pos, DWORD deltaX, DWORD deltaY) {
+void mouseScrollEventInternal(POINT pos, DWORD deltaX, DWORD deltaY, uint64_t flags) {
     traceScope();
 
     INPUT event = {0};
@@ -209,6 +202,7 @@ void mouseScrollEventInternal(POINT pos, DWORD deltaX, DWORD deltaY) {
     event.mi.dx = pos.x;
     event.mi.dy = pos.y;
     event.mi.dwExtraInfo = NULL;
+    sendModifiers(flags, true);
     if (deltaX != 0) {
         event.mi.dwFlags = MOUSEEVENTF_HWHEEL;
         event.mi.mouseData = deltaX;
@@ -219,10 +213,15 @@ void mouseScrollEventInternal(POINT pos, DWORD deltaX, DWORD deltaY) {
         event.mi.mouseData = deltaY;
         sendInput(&event);
     }
+    sendModifiers(flags, false);
 }
 
 void keyEventInternal(WORD vk, uint64_t flags, bool keyDown, void* nativeHandle) {
     traceScope();
+
+    if (vk == 0) {
+        return;
+    }
 
     auto hwnd = (HWND)nativeHandle;
     if (nullptr != nativeHandle && !IsWindow(hwnd)) {
@@ -260,17 +259,13 @@ void keyEventInternal(WORD vk, uint64_t flags, bool keyDown, void* nativeHandle)
     }
 }
 
+// x/y are logical desktop coordinates. MOUSEEVENTF_ABSOLUTE maps 0..65535 onto the primary monitor, so the ratio to
+// the (equally logical) display size is independent of the DPI.
 inline POINT getScaledPoint(float x, float y) {
     traceScope();
-    HDC hDC = GetDC(0);
-    float dpi = (GetDeviceCaps(hDC, LOGPIXELSX) + GetDeviceCaps(hDC, LOGPIXELSY)) / 2.0f;
-    ReleaseDC(0, hDC);
     if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-        float sf = 96 / dpi;
-        float xf = (float)0xffff / disp->totalArea.getWidth();
-        float yf = (float)0xffff / disp->totalArea.getHeight();
-        long lx = lroundf(x * sf * xf);
-        long ly = lroundf(y * sf * yf);
+        long lx = lroundf(x * 65535.0f / (float)disp->totalArea.getWidth());
+        long ly = lroundf(y * 65535.0f / (float)disp->totalArea.getHeight());
         return {lx, ly};
     } else {
         return {lroundf(x), lroundf(y)};
@@ -312,9 +307,13 @@ inline WORD getVK(uint16_t keyCode) {
     auto ch = getKeyName(keyCode);
     WORD vk = 0;
     if (ch.length() == 1) {
-        vk = VkKeyScanExA(ch[0], GetKeyboardLayout(0));
+        // the high byte is the shift state, -1 means the layout has no such key
+        auto scan = VkKeyScanExA(ch[0], GetKeyboardLayout(0));
+        vk = scan == -1 ? 0 : LOBYTE(scan);
     } else if (ch == "Space") {
         vk = VK_SPACE;
+    } else if (ch == "Tab") {
+        vk = VK_TAB;
     } else if (ch == "Return") {
         vk = VK_RETURN;
     } else if (ch == "Backspace") {
@@ -532,26 +531,26 @@ void mouseEvent(MouseEvType t, float x, float y, uint64_t flags) {
 #endif
 }
 
-void mouseScrollEvent(float x, float y, float deltaX, float deltaY, bool isSmooth) {
+void mouseScrollEvent(float x, float y, float deltaX, float deltaY, bool isSmooth, uint64_t flags) {
 #if defined(JUCE_MAC)
     ignoreUnused(x);
     ignoreUnused(y);
 
     if (isSmooth) {
         const float scale = 0.5f / 256.0f;
-        mouseScrollEventInternal(deltaX / scale, deltaY / scale);
+        mouseScrollEventInternal(deltaX / scale, deltaY / scale, flags);
     } else {
         const float scale = 10.0f / 256.0f;
-        mouseScrollEventInternal(deltaX / scale, deltaY / scale);
+        mouseScrollEventInternal(deltaX / scale, deltaY / scale, flags);
     }
 #elif defined(JUCE_WINDOWS)
     ignoreUnused(isSmooth);
 
     auto pos = getScaledPoint(x, y);
-    mouseScrollEventInternal(pos, lround(deltaX * 512), lround(deltaY * 512));
+    mouseScrollEventInternal(pos, lround(deltaX * 512), lround(deltaY * 512), flags);
 #elif defined(JUCE_LINUX)
     XPoint loc = {(short int)x, (short int)y};
-    ignoreUnused(isSmooth);
+    ignoreUnused(isSmooth, flags);
     mouseScrollEventInternal(loc, deltaX, deltaY);
 #endif
 }
@@ -597,6 +596,14 @@ void setAltKey(uint64_t& flags) {
 #endif
 }
 
+void setCommandKey(uint64_t& flags) {
+#if defined(JUCE_MAC)
+    flags |= kCGEventFlagMaskCommand;
+#else
+    flags |= FLAG_VK_CONTROL;
+#endif
+}
+
 void setCopyKeys(uint16_t& key, uint64_t& flags) {
     key = getKeyCode("C");
 #if defined(JUCE_MAC)
@@ -639,6 +646,33 @@ void setSelectAllKeys(uint16_t& key, uint64_t& flags) {
 #elif defined(JUCE_LINUX)
     flags |= FLAG_VK_CONTROL;
 #endif
+}
+
+bool decodeKeys(const uint16_t* codes, int num, uint16_t& key, uint64_t& flags) {
+    key = NOKEY;
+    flags = 0;
+    for (int i = 0; i < num; i++) {
+        if (isShiftKey(codes[i])) {
+            setShiftKey(flags);
+        } else if (isControlKey(codes[i])) {
+            setControlKey(flags);
+        } else if (isAltKey(codes[i])) {
+            setAltKey(flags);
+        } else if (isCommandKey(codes[i])) {
+            setCommandKey(flags);
+        } else if (isCopyKey(codes[i])) {
+            setCopyKeys(key, flags);
+        } else if (isPasteKey(codes[i])) {
+            setPasteKeys(key, flags);
+        } else if (isCutKey(codes[i])) {
+            setCutKeys(key, flags);
+        } else if (isSelectAllKey(codes[i])) {
+            setSelectAllKeys(key, flags);
+        } else {
+            key = codes[i];
+        }
+    }
+    return key != NOKEY;
 }
 
 void keyEventDown(uint16_t keyCode, uint64_t flags, bool currentProcessOnly, void* nativeHandle) {

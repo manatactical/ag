@@ -640,7 +640,9 @@ void App::restartEditor(Thread::ThreadID tid) {
 
     if (auto proc = getCurrentWindowProcInternal(tid)) {
         logln("recreating processor window");
-        proc->recreateEditorWindow();
+        if (auto window = proc->recreateEditorWindow()) {
+            window->setVisible(true);
+        }
     } else {
         logln("restartEditor failed: no window for tid");
     }
