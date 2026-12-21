@@ -63,13 +63,13 @@ class ScreenWorker : public Thread, public LogTagDelegate {
     int m_height, m_heightPadded;
     double m_scale;
     bool m_updated = false;
-    uint32 m_lastAreaCheckMs = 0;
+    std::atomic<uint32> m_lastAreaCheckMs{0};
     std::mutex m_currentImageLock;
     std::condition_variable m_currentImageCv;
 
     std::atomic_bool m_visible{false};
     Processor* m_currentProc;
-    Thread::ThreadID m_currentTid = nullptr;
+    std::atomic<Thread::ThreadID> m_currentTid{nullptr};
     int m_currentChannel = 0;
 
     ENABLE_ASYNC_FUNCTORS();

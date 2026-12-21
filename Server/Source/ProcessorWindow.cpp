@@ -128,6 +128,9 @@ void ProcessorWindow::updateScreenCaptureArea() {
                     }
                     logln("error: can't resume capturing when plugin window not fully visible");
                 }
+            } else if (m_isShowing && !m_callbackNative && !rec->isOwner(this) && m_screenCaptureRect != rect) {
+                // the window was not fully visible when it was opened, so capturing has never been started
+                startCapturing();
             }
         }
     } else {

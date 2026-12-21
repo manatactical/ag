@@ -59,6 +59,12 @@ void ScreenWorker::runFFmpeg() {
     traceScope();
     Message<ScreenCapture> msg;
     while (!threadShouldExit() && isOk()) {
+        // Check for undetected plugin UI bounds changes. Not in the frame callback: no frames arrive while capturing is
+        // paused for a window that is partly off screen.
+        if (auto now = Time::getMillisecondCounter(); m_visible && now - m_lastAreaCheckMs >= 1000) {
+            m_lastAreaCheckMs = now;
+            runOnMsgThreadAsync([tid = m_currentTid.load()] { getApp()->updateScreenCaptureArea(tid); });
+        }
         std::unique_lock<std::mutex> lock(m_currentImageLock);
         if (m_updated || m_currentImageCv.wait_for(lock, 30ms, [this] { return m_updated; })) {
             m_updated = false;
@@ -232,18 +238,11 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
 
             getApp()->showEditor(
                 m_currentTid, proc,
-                [this, tid = m_currentTid](const uint8_t* data, int size, int w, int h, int wPadded, int hPadded,
-                                           double scale) {
+                [this](const uint8_t* data, int size, int w, int h, int wPadded, int hPadded, double scale) {
                     // executed in the context of the screen recorder worker thread
                     traceScope();
                     if (threadShouldExit()) {
                         return;
-                    }
-                    // check for undetected plugin UI bounds changes
-                    // time based (~1s) as unchanged frames are no longer delivered at 30fps
-                    if (auto now = Time::getMillisecondCounter(); now - m_lastAreaCheckMs >= 1000) {
-                        m_lastAreaCheckMs = now;
-                        runOnMsgThreadAsync([tid] { getApp()->updateScreenCaptureArea(tid); });
                     }
                     std::lock_guard<std::mutex> lock(m_currentImageLock);
                     if (m_updated) {
@@ -312,7 +311,7 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
 void ScreenWorker::hideEditor() {
     logln("hiding editor");
 
-    runOnMsgThreadAsync([this, tid = m_currentTid] {
+    runOnMsgThreadAsync([this, tid = m_currentTid.load()] {
         logln("hiding editor (msg thread)");
         getApp()->hideEditor(tid);
 
