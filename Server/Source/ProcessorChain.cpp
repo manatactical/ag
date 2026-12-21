@@ -279,6 +279,12 @@ void ProcessorChain::delProcessor(int idx) {
         if (idx >= 0 && (size_t)idx < m_processors.size()) {
             removed = std::move(m_processors[(size_t)idx]);
             m_processors.erase(m_processors.begin() + idx);
+            // parameter and status callbacks report the chain index
+            for (size_t i = (size_t)idx; i < m_processors.size(); i++) {
+                if (nullptr != m_processors[i]) {
+                    m_processors[i]->setChainIndex((int)i);
+                }
+            }
         }
         updateNoLock();
     }
