@@ -38,7 +38,11 @@ void windowToFront(Component* c) {
 #endif
         c->toFront(true);
 #ifndef JUCE_LINUX
-        Timer::callAfterDelay(100, [c] { c->setAlwaysOnTop(false); });
+        Timer::callAfterDelay(100, [safe = Component::SafePointer<Component>(c)] {
+            if (nullptr != safe) {
+                safe->setAlwaysOnTop(false);
+            }
+        });
 #endif
     }
 }

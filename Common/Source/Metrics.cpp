@@ -20,8 +20,9 @@ thread_local std::shared_ptr<TimeTrace::TraceContext> t_traceCtx;
 void TimeStatistic::update(double t) {
     m_meter.increment();
     if (m_aggregate) {
-        std::lock_guard<std::mutex> lock(m_timesMtx);
-        m_times[m_timesIdx].push_back(t);
+        auto buf = m_timesIdx.load(std::memory_order_relaxed);
+        auto i = m_timesCount[buf].fetch_add(1, std::memory_order_relaxed);
+        m_times[buf][i % TIMES_CAPACITY].store((float)t, std::memory_order_relaxed);
     }
     m_mostRecentTimes[m_mostRecentIdx.fetch_add(1, std::memory_order_relaxed) % m_mostRecentTimes.size()].store(
         t, std::memory_order_relaxed);
@@ -29,11 +30,12 @@ void TimeStatistic::update(double t) {
 
 void TimeStatistic::aggregate() {
     if (m_aggregate) {
-        auto& data = m_times[m_timesIdx];
-        {
-            // switch to the other buffer
-            std::lock_guard<std::mutex> lock(m_timesMtx);
-            m_timesIdx = (m_timesIdx + 1) % 2;
+        // switch to the other buffer
+        auto buf = m_timesIdx.load();
+        m_timesIdx = (buf + 1) % 2;
+        std::vector<double> data(jmin(m_timesCount[buf].exchange(0), TIMES_CAPACITY));
+        for (size_t i = 0; i < data.size(); i++) {
+            data[i] = m_times[buf][i].load(std::memory_order_relaxed);
         }
         Histogram hist(m_numOfBins, m_binSize);
         if (!data.empty()) {
@@ -68,7 +70,6 @@ void TimeStatistic::aggregate() {
                 }
             }
             hist.updateBin(i, count);
-            data.clear();
         }
         if (hist.count) {
             std::lock_guard<std::mutex> lock(m_1minValuesMtx);

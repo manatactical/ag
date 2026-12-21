@@ -1,6 +1,6 @@
 #!/bin/bash
 
-VERSION=$(cat package/VERSION)
+VERSION=$(cat package/VERSION.num)
 
 function package() {
     PROJECT=$1

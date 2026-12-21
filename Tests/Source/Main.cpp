@@ -24,6 +24,7 @@
 #include "Plugin/AudioMidiBufferTest.hpp"
 #include "Plugin/MdnsTest.hpp"
 #include "Plugin/ServerInfoTest.hpp"
+#include "Plugin/MetricsTest.hpp"
 #endif
 
 namespace e47 {
