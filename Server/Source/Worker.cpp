@@ -591,7 +591,10 @@ void Worker::handleMessage(std::shared_ptr<Message<GetAllParameterValues>> msg) 
 
 void Worker::handleMessage(std::shared_ptr<Message<UpdateScreenCaptureArea>> msg) {
     traceScope();
-    getApp()->updateScreenCaptureArea(getThreadId(), pPLD(msg).getNumber());
+    // on the message thread: App holds m_processorsMtx while asking for the editor bounds, which needs that thread
+    runOnMsgThreadAsync([tid = getThreadId(), val = pPLD(msg).getNumber()] {
+        getApp()->updateScreenCaptureArea(tid, val);
+    });
 }
 
 void Worker::handleMessage(std::shared_ptr<Message<Rescan>> msg) {

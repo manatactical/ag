@@ -55,6 +55,8 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     void stopIfOwner(const void* owner);
 
     bool isRecording() const { return m_capture; }
+    // true from start() until stopIfOwner(), even while capturing is paused or failing
+    bool isOwner(const void* owner) const { return m_owner == owner; }
 
     enum EncoderQuality : int { ENC_QUALITY_LOW = 0, ENC_QUALITY_MEDIUM = 1, ENC_QUALITY_HIGH = 2 };
 
@@ -110,7 +112,8 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     void cleanupInput();
     void cleanupOutput();
 
-    void record();
+    // returns true if at least one frame could be read
+    bool record();
 
     inline void logError(const String& err) {
         if (nullptr != m_errorCallback && !m_silentErrors) {

@@ -249,6 +249,8 @@ void ScreenRecorder::stop() {
     m_capture = false;
 
     std::lock_guard<std::mutex> lock(m_startStopMtx);
+    // again under the lock: a concurrent resume() may have set it while we were waiting
+    m_capture = false;
 
     if (nullptr != m_thread) {
         while (m_threadRunning) {
@@ -281,9 +283,9 @@ void ScreenRecorder::resume(juce::Rectangle<int> rect) {
         return;
     }
 
-    m_capture = true;
-
     std::lock_guard<std::mutex> lock(m_startStopMtx);
+
+    m_capture = true;
 
     if (nullptr != m_thread) {
         logln("error in resume: detaching thread");
@@ -298,11 +300,25 @@ void ScreenRecorder::resume(juce::Rectangle<int> rect) {
         if (!rect.isEmpty()) {
             m_captureRect = rect * m_scale;
         }
-        if (prepareInput() && prepareOutput()) {
-            record();
+        m_silentErrors = false;
+        int retryMs = 500;
+        // capturing breaks on UAC/lock screen, resolution changes or RDP (re-)connects, so keep reopening until stopped
+        while (m_capture) {
+            bool gotFrames = prepareInput() && prepareOutput() && record();
+            cleanupInput();
+            cleanupOutput();
+            if (gotFrames) {
+                retryMs = 500;
+            }
+            // report an outage only once
+            m_silentErrors = !gotFrames;
+            for (int waited = 0; waited < retryMs && m_capture; waited += 50) {
+                Thread::sleep(50);
+            }
+            if (!gotFrames) {
+                retryMs = jmin(retryMs * 2, 4000);
+            }
         }
-        cleanupInput();
-        cleanupOutput();
         m_threadRunning = false;
     });
 }
@@ -311,9 +327,10 @@ bool ScreenRecorder::prepareInput() {
     traceScope();
 #ifdef JUCE_WINDOWS
     if (!s_ddagrabUnavailable) {
+        bool wasSilent = m_silentErrors;
         m_silentErrors = true;
         bool ok = openInput(true);
-        m_silentErrors = false;
+        m_silentErrors = wasSilent;
         if (ok) {
             return true;
         }
@@ -614,7 +631,7 @@ bool ScreenRecorder::prepareOutput() {
     return true;
 }
 
-void ScreenRecorder::record() {
+bool ScreenRecorder::record() {
     traceScope();
     logln("started capturing: rectangle " << m_captureRect.getX() << "," << m_captureRect.getY() << ":"
                                           << m_captureRect.getWidth() << "x" << m_captureRect.getHeight() << " scale *"
@@ -630,10 +647,12 @@ void ScreenRecorder::record() {
     std::vector<uint8_t> prevFrame;
     bool prevValid = false;
     uint32 lastSentMs = 0;
+    bool gotFrames = false;
     int retRDF;
     do {
         retRDF = av_read_frame(m_captureFmtCtx, m_capturePacket);
         if (retRDF == 0) {
+            gotFrames = true;
             if (m_capturePacket->stream_index == m_captureStreamIndex) {
                 durationPkt.reset();
                 int retSDP = avcodec_send_packet(m_captureCodecCtx, m_capturePacket);
@@ -740,7 +759,16 @@ void ScreenRecorder::record() {
             }
         }
     } while (m_capture && (retRDF == 0 || retRDF == AVERROR(EAGAIN)));
+    if (m_capture) {
+        String err = "record: capturing interrupted: err = " + String(retRDF);
+        if (gotFrames) {
+            logln(err << ", restarting");
+        } else {
+            logError(err);
+        }
+    }
     logln("stopped capturing");
+    return gotFrames;
 }
 
 }  // namespace e47
