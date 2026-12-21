@@ -32,8 +32,7 @@ macro(ag_add_testrunner type)
     PLUGIN_DIR="${CMAKE_BINARY_DIR}/lib"
     AG_VERSION="${AG_VERSION}"
     AG_UNIT_TESTS
-    AG_TESTS_DATA="${CMAKE_SOURCE_DIR}/TestsData"
-    BOOST_ALL_NO_LIB)
+    AG_TESTS_DATA="${CMAKE_SOURCE_DIR}/TestsData")
 
   if(${type} STREQUAL "server")
     target_sources(${BINNAME} PRIVATE ${AG_SOURCES_SERVER})

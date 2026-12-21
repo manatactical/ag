@@ -14,6 +14,7 @@
 
 #include "Client.hpp"
 #include "Metrics.hpp"
+#include "SpscQueue.hpp"
 
 namespace e47 {
 
@@ -92,7 +93,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         logln("audio streamer ready, isDouble = " << (int)isDouble);
         while (!threadShouldExit() && !m_error && m_socket->isConnected()) {
             if (m_queueSize > 0) {
-                while (m_writeQ.read_available() > 0) {
+                while (m_writeQ.size() > 0) {
                     AudioMidiBuffer buf;
                     m_writeQ.pop(buf);
                     if (!buf.skip) {
@@ -172,14 +173,14 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         traceln("  client: numBuffers=" << m_numBuffers << ", blockSize=" << m_client->getSamplesPerBlock()
                                         << ", fixed=" << (int)m_client->FIXED_OUTBOUND_BUFFER
                                         << ", isFx=" << (int)m_client->isFx());
-        traceln("  queues: r.size=" << m_readQ.read_available() << ", w.size=" << m_writeQ.read_available());
+        traceln("  queues: r.size=" << m_readQ.size() << ", w.size=" << m_writeQ.size());
         traceln("  buffer (in): channels=" << buffer.getNumChannels() << ", samples=" << buffer.getNumSamples());
 
         TimeTrace::addTracePoint("as_prep");
 
         if (m_numBuffers > 0) {
-            if ((m_client->isLive() && m_writeQ.read_available() > (size_t)m_numBuffers) ||
-                m_writeQ.read_available() > m_queueHighWaterMark) {
+            if ((m_client->isLive() && m_writeQ.size() > (size_t)m_numBuffers) ||
+                m_writeQ.size() > m_queueHighWaterMark) {
                 m_warnDropped++;
                 m_readErrors++;
                 // add a skip reqord to the queue
@@ -286,7 +287,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         }
 
         traceln("  client: num buffers=" << m_numBuffers);
-        traceln("  queues: r.size=" << m_readQ.read_available() << ", w.size=" << m_writeQ.read_available());
+        traceln("  queues: r.size=" << m_readQ.size() << ", w.size=" << m_writeQ.size());
 
         AudioMidiBuffer buf;
 
@@ -598,7 +599,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     int m_muteSamples = 0;
     bool m_readRequested = false;  // guarded by m_readMtx
     size_t m_queueSize, m_queueHighWaterMark;
-    boost::lockfree::spsc_queue<AudioMidiBuffer> m_writeQ, m_readQ;
+    SpscQueue<AudioMidiBuffer> m_writeQ, m_readQ;
     std::mutex m_writeMtx, m_readMtx, m_sockMtx;
     std::condition_variable m_writeCv, m_readCv;
     TimeStatistic::Duration m_durationGlobal, m_durationLocal;
@@ -674,10 +675,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         if (m_error || threadShouldExit()) {
             return false;
         }
-        if (m_writeQ.read_available() == 0) {
+        if (m_writeQ.size() == 0) {
             std::unique_lock<std::mutex> lock(m_writeMtx);
             return m_writeCv.wait_for(lock, std::chrono::seconds(1),
-                                      [this] { return m_writeQ.read_available() > 0 || threadShouldExit(); });
+                                      [this] { return m_writeQ.size() > 0 || threadShouldExit(); });
         }
         return true;
     }
@@ -695,11 +696,11 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     bool waitRead() {
         traceScope();
         if (m_queueSize > 0) {
-            m_readQMeter.update(m_readQ.read_available());
-            if (m_numBuffers > 1 && m_readQ.read_available() < (size_t)(m_numBuffers / 2) &&
-                m_readQ.read_available() > 0) {
+            m_readQMeter.update(m_readQ.size());
+            if (m_numBuffers > 1 && m_readQ.size() < (size_t)(m_numBuffers / 2) &&
+                m_readQ.size() > 0) {
                 m_warnQueueLow++;
-            } else if (m_readQ.read_available() == 0) {
+            } else if (m_readQ.size() == 0) {
                 if (m_numBuffers > 1) {
                     m_warnQueueEmpty++;
                 }
@@ -707,7 +708,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                     int timeout = m_client->NON_REALTIME ? 10000 : m_client->LIVE_MODE ? m_readTimeoutMs : 1000;
                     std::unique_lock<std::mutex> lock(m_readMtx);
                     return m_readCv.wait_for(lock, std::chrono::milliseconds(timeout),
-                                             [this] { return m_readQ.read_available() > 0 || threadShouldExit(); });
+                                             [this] { return m_readQ.size() > 0 || threadShouldExit(); });
                 }
             }
         } else {

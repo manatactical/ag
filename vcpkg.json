@@ -3,8 +3,6 @@
   "version-string" : "1.0.0",
   "builtin-baseline" : "32d5200ff344b4a88d2a9140853cc48b56388748",
   "dependencies" : [
-    "boost-lockfree",
-    "boost-program-options",
     "libwebp",
     {
       "name" : "ffmpeg",

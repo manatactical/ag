@@ -4,7 +4,7 @@ Help is very much welcome and so are pull requests!
 
 ## Building
 
-Dependencies (FFmpeg, libwebp, Boost) come from [vcpkg](https://vcpkg.io), JUCE 9.0.7 is fetched by CMake
+Dependencies (FFmpeg, libwebp) come from [vcpkg](https://vcpkg.io), JUCE 9.0.7 is fetched by CMake
 (FetchContent) and patched with `cmake/patches/juce-9.0.7-audiogridder.patch` (unix domain sockets, IPv6 listener,
 child process timeouts, manual AU channel info) and `cmake/patches/juce-9.0.7-vst3-host.patch` (VST3 hosting fixes for
 https://github.com/juce-framework/JUCE/issues/1843, drop it once JUCE has them). The `JUCE` submodule is no longer used. Requires CMake >= 3.22 and

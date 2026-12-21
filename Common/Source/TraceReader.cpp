@@ -17,12 +17,10 @@
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <unistd.h>
-#include <boost/program_options.hpp>
+#include <getopt.h>
 
 using int64 = long long;
 using uint64 = unsigned long long;
-
-namespace bpo = boost::program_options;
 
 struct TraceRecord {
     double time;
@@ -272,49 +270,81 @@ bool exists(const std::set<T>& filter, const T& lookFor) {
 }
 
 int main(int argc, char** argv) {
-    // clang-format off
-    bpo::options_description desc("Options");
-    desc.add_options()
-        ("help,h", "Show help screen")
-        ("file,f", bpo::value<std::string>(), "Trace file")
-        ("info,i", "Show a summary of the trace file")
-        ("log", "Log file mode, order messages by time instead of by thread")
-        ("stats", "Statistics mode")
-        ("number,n", bpo::value<int>()->default_value(10), "Number of messages per thread (0 for all)")
-        ("thread,t", bpo::value<std::vector<std::string>>(), "Show specific thread(s)\n(format: [!]0x<hex id> | [!]s:<name> | [!]<decimal id>)")
-        ("tag,x", bpo::value<std::vector<std::string>>(), "Show specific tag(s)\n(format: [!]0x<hex id> | [!]s:<name> | [!]<decimal id>)")
-        ("rt", "Reverse time display")
-        ("from", bpo::value<std::string>(), "Time range from")
-        ("to", bpo::value<std::string>(), "Time range to")
-        ;
-    // clang-format on
+    std::string traceFile, timeFilterFrom, timeFilterTo;
+    std::vector<std::string> threads, tags;
+    bool help = false, summary = false, logmode = false, statsmode = false;
+    int number = 10;
 
-    bpo::variables_map opts;
-    try {
-        bpo::store(bpo::parse_command_line(argc, argv, desc), opts);
-        bpo::notify(opts);
-    } catch (bpo::error& e) {
-        std::cerr << "Error: " << e.what() << std::endl;
+    enum { OPT_LOG = 256, OPT_STATS, OPT_RT, OPT_FROM, OPT_TO };
+    const option longOpts[] = {{"help", no_argument, nullptr, 'h'},
+                               {"file", required_argument, nullptr, 'f'},
+                               {"info", no_argument, nullptr, 'i'},
+                               {"log", no_argument, nullptr, OPT_LOG},
+                               {"stats", no_argument, nullptr, OPT_STATS},
+                               {"number", required_argument, nullptr, 'n'},
+                               {"thread", required_argument, nullptr, 't'},
+                               {"tag", required_argument, nullptr, 'x'},
+                               {"rt", no_argument, nullptr, OPT_RT},
+                               {"from", required_argument, nullptr, OPT_FROM},
+                               {"to", required_argument, nullptr, OPT_TO},
+                               {nullptr, 0, nullptr, 0}};
+
+    for (int c; (c = getopt_long(argc, argv, "hf:in:t:x:", longOpts, nullptr)) != -1;) {
+        switch (c) {
+            case 'f':
+                traceFile = optarg;
+                break;
+            case 'i':
+                summary = true;
+                break;
+            case OPT_LOG:
+                logmode = true;
+                break;
+            case OPT_STATS:
+                statsmode = true;
+                break;
+            case 'n': {
+                char* end = nullptr;
+                number = (int)strtol(optarg, &end, 10);
+                help = help || end == optarg || *end != 0 || number < 0;
+                break;
+            }
+            case 't':
+                threads.push_back(optarg);
+                break;
+            case 'x':
+                tags.push_back(optarg);
+                break;
+            case OPT_RT:
+                REV_TIME = true;
+                break;
+            case OPT_FROM:
+                timeFilterFrom = optarg;
+                break;
+            case OPT_TO:
+                timeFilterTo = optarg;
+                break;
+            default:
+                help = true;
+        }
     }
 
-    if (opts.count("help") || !opts.count("file")) {
-        std::cout << "Usage: " << argv[0] << " -f <trace file> [Options]" << std::endl;
-        std::cout << desc << std::endl;
+    if (help || traceFile.empty()) {
+        std::cout << "Usage: " << argv[0] << " -f <trace file> [Options]\n"
+                  << "  -h [ --help ]         Show help screen\n"
+                  << "  -f [ --file ] arg     Trace file\n"
+                  << "  -i [ --info ]         Show a summary of the trace file\n"
+                  << "  --log                 Log file mode, order messages by time instead of by thread\n"
+                  << "  --stats               Statistics mode\n"
+                  << "  -n [ --number ] arg   Number of messages per thread (0 for all, default 10)\n"
+                  << "  -t [ --thread ] arg   Show specific thread(s), can be repeated\n"
+                  << "                        (format: [!]0x<hex id> | [!]s:<name> | [!]<decimal id>)\n"
+                  << "  -x [ --tag ] arg      Show specific tag(s), can be repeated\n"
+                  << "                        (format: [!]0x<hex id> | [!]s:<name> | [!]<decimal id>)\n"
+                  << "  --rt                  Reverse time display\n"
+                  << "  --from arg            Time range from\n"
+                  << "  --to arg              Time range to" << std::endl;
         return 1;
-    }
-
-    bool summary = opts.count("info");
-    bool logmode = opts.count("log");
-    bool statsmode = opts.count("stats");
-
-    REV_TIME = opts.count("rt");
-
-    std::string timeFilterFrom, timeFilterTo;
-    if (opts.count("from")) {
-        timeFilterFrom = opts["from"].as<std::string>();
-    }
-    if (opts.count("to")) {
-        timeFilterTo = opts["to"].as<std::string>();
     }
 
     using IDFilter = std::set<uint64>;
@@ -322,21 +352,17 @@ int main(int argc, char** argv) {
 
     IDFilter threadIdFilterIncl, threadIdFilterExcl;
     NameFilter threadNameFilterIncl, threadNameFilterExcl;
-    if (opts.count("thread")) {
-        for (auto& t : opts["thread"].as<std::vector<std::string>>()) {
-            updateFilter(t, threadIdFilterIncl, threadIdFilterExcl, threadNameFilterIncl, threadNameFilterExcl);
-        }
+    for (auto& t : threads) {
+        updateFilter(t, threadIdFilterIncl, threadIdFilterExcl, threadNameFilterIncl, threadNameFilterExcl);
     }
 
     IDFilter tagIdFilterIncl, tagIdFilterExcl;
     NameFilter tagNameFilterIncl, tagNameFilterExcl;
-    if (opts.count("tag")) {
-        for (auto& t : opts["tag"].as<std::vector<std::string>>()) {
-            updateFilter(t, tagIdFilterIncl, tagIdFilterExcl, tagNameFilterIncl, tagNameFilterExcl);
-        }
+    for (auto& t : tags) {
+        updateFilter(t, tagIdFilterIncl, tagIdFilterExcl, tagNameFilterIncl, tagNameFilterExcl);
     }
 
-    auto fd = open(opts["file"].as<std::string>().data(), O_RDONLY, 0);
+    auto fd = open(traceFile.data(), O_RDONLY, 0);
     if (fd < 0) {
         std::cerr << "failed to open file: " << strerror(errno) << std::endl;
         return 1;
@@ -498,7 +524,7 @@ int main(int argc, char** argv) {
             if (threadNameFilterExcl.size() > 0 && exists(threadNameFilterExcl, threadName)) {
                 continue;
             }
-            size_t show = (size_t)opts["number"].as<int>();
+            size_t show = (size_t)number;
             bool first = true;
             std::sort(kv.second.begin(), kv.second.end(), compRecords);
             if (show > kv.second.size()) {

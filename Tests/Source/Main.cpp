@@ -26,6 +26,7 @@
 #include "Plugin/AudioMidiBufferTest.hpp"
 #include "Common/AudioRingBufferTest.hpp"
 #include "Common/ChannelMapperTest.hpp"
+#include "Common/SpscQueueTest.hpp"
 #endif
 
 namespace e47 {
