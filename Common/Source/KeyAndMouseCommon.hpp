@@ -9,6 +9,7 @@
 #define KeyAndMouseCommon_hpp
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 enum MouseEvType : uint8_t {
@@ -68,12 +69,18 @@ const std::unordered_map<std::string, int> VKeyMap = {
     {"Numpad.", 0x41},    {"NumpadClear", 0x47}, {"Copy", COPYKEY},
     {"Paste", PASTEKEY},  {"Cut", CUTKEY},       {"SelectAll", SELECTALLKEY}};
 
+// US layout: the symbols typed with shift, and the keys they are on (same order)
+constexpr std::string_view SHIFTED_SYMBOLS = "!@#$%^&*()_+{}|:\"<>?~";
+constexpr std::string_view SHIFTED_SYMBOL_KEYS = "1234567890-=[]\\;',./`";
+static_assert(SHIFTED_SYMBOLS.size() == SHIFTED_SYMBOL_KEYS.size());
+
+static inline bool isShiftedSymbol(const std::string& s) {
+    return s.size() == 1 && SHIFTED_SYMBOLS.find(s[0]) != std::string_view::npos;
+}
+
 static inline uint16_t getKeyCode(std::string s) {
-    // shift does not change the key
-    if (s == "{") {
-        s = "[";
-    } else if (s == "}") {
-        s = "]";
+    if (isShiftedSymbol(s)) {
+        s = SHIFTED_SYMBOL_KEYS[SHIFTED_SYMBOLS.find(s[0])];
     }
     auto it = VKeyMap.find(s);
     if (it != VKeyMap.end()) {

@@ -440,16 +440,7 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
     runOnMsgThreadAsync([this, ev] {
         traceScope();
         if (m_activeEditorIdx > -1) {
-            Point<float> local(ev.x, ev.y);
-#ifdef JUCE_WINDOWS
-            // FFmpeg capture sends physical pixels, window coordinates are logical (native capture rescales the image)
-            if (auto srv = getApp()->getServer(); nullptr != srv && srv->getScreenCapturingFFmpeg()) {
-                if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-                    local /= (float)disp->scale;
-                }
-            }
-#endif
-            auto point = getApp()->localPointToGlobal(getThreadId(), local);
+            auto point = getApp()->localPointToGlobal(getThreadId(), {ev.x, ev.y});
             uint64_t flags = 0;
             if (ev.isShiftDown) {
                 setShiftKey(flags);
@@ -781,8 +772,9 @@ bool Worker::KeyWatcher::keyPressed(const KeyPress& kp, Component*) {
             // don't shut down the server
             return true;
         }
-#endif
+        // elsewhere "command" is the control key, which is in the list already
         keysToPress.push_back(getKeyCode("Command"));
+#endif
     }
     if (kp.isKeyCurrentlyDown(KeyPress::escapeKey)) {
         keysToPress.push_back(getKeyCode("Escape"));

@@ -220,19 +220,10 @@ void Client::handleMessage(std::shared_ptr<Message<Key>> msg) {
         auto num = pPLD(msg).getKeyCount();
         uint16_t key = 0;
         uint64_t flags = 0;
-        for (int i = 0; i < num; i++) {
-            if (isShiftKey(codes[i])) {
-                setShiftKey(flags);
-            } else if (isControlKey(codes[i])) {
-                setControlKey(flags);
-            } else if (isAltKey(codes[i])) {
-                setAltKey(flags);
-            } else {
-                key = codes[i];
-            }
+        if (decodeKeys(codes, num, key, flags)) {
+            keyEventDown(key, flags, true, nativeHandle);
+            keyEventUp(key, flags, true, nativeHandle);
         }
-        keyEventDown(key, flags, true, nativeHandle);
-        keyEventUp(key, flags, true, nativeHandle);
     });
 #else
     ignoreUnused(msg);
@@ -1122,7 +1113,12 @@ bool Client::keyPressed(const KeyPress& kp, Component* /* originatingComponent *
             kc = getKeyCode(it->second);
             consumed = code != KeyPress::spaceKey;  // don't consume the space key
         } else if (code > 0 && code < 128) {
-            kc = getKeyCode(String::charToString((juce_wchar)code).toUpperCase().toStdString());
+            auto ch = String::charToString((juce_wchar)code).toUpperCase().toStdString();
+            kc = getKeyCode(ch);
+            // other layouts have some of these unshifted, the server needs shift to type them
+            if (isShiftedSymbol(ch) && !modkeys.isShiftDown()) {
+                keysToPress.push_back(getKeyCode("Shift"));
+            }
         }
         if (NOKEY != kc) {
             keysToPress.push_back(kc);

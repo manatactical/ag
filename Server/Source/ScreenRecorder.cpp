@@ -735,13 +735,10 @@ bool ScreenRecorder::record() {
                             durationEnc.update();
                             if (retRCP == 0) {
                                 if (initalFramesToSkip == 0) {
-                                    double scale = 1.0;
-#ifdef JUCE_MAC
-                                    // If the user chooses the highest quality, we don't downscale images from retina
-                                    // displays. But we have to let the plugin know, that it has to adjust the incomming
-                                    // image size.
-                                    scale = m_downScale ? 1.0 : m_scale;
-#endif
+                                    // Without downscaling (highest quality) the image has physical pixels. The plugin
+                                    // divides by the scale, so it shows it at logical size and sends logical mouse
+                                    // coordinates back.
+                                    double scale = m_downScale ? 1.0 : m_scale;
                                     m_captureCallback(m_outputPacket->data, m_outputPacket->size, m_scaledWith,
                                                       m_scaledHeight, m_outputFrame->width, m_outputFrame->height,
                                                       scale);

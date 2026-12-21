@@ -32,6 +32,22 @@ class KeyAndMouseTest : public UnitTest {
         expect(decodeKeys(a, 1, key, flags));
         expectEquals((int)key, 0);
 
+        beginTest("shifted symbols arrive as shift and their base key");
+        const std::pair<const char*, const char*> shifted[] = {
+            {"!", "1"}, {"@", "2"}, {"#", "3"}, {"$", "4"},  {"%", "5"}, {"^", "6"}, {"&", "7"},
+            {"*", "8"}, {"(", "9"}, {")", "0"}, {"_", "-"},  {"+", "="}, {"{", "["}, {"}", "]"},
+            {"|", "\\"}, {":", ";"}, {"\"", "'"}, {"<", ","}, {">", "."}, {"?", "/"}, {"~", "`"}};
+        for (auto& [symbol, base] : shifted) {
+            expect(isShiftedSymbol(symbol), symbol);
+            expect(!isShiftedSymbol(base), base);
+            const uint16_t codes[] = {getKeyCode("Shift"), getKeyCode(symbol)};
+            expected = 0;
+            setShiftKey(expected);
+            expect(decodeKeys(codes, 2, key, flags), symbol);
+            expectEquals((int)key, (int)getKeyCode(base), symbol);
+            expect(flags == expected, symbol);
+        }
+
         beginTest("key map");
         expectEquals((int)getKeyCode("["), 0x21);
         expectEquals((int)getKeyCode("{"), 0x21);
