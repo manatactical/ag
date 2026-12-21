@@ -29,17 +29,19 @@ class AudioStreamer : public Thread, public LogTagDelegate {
           LogTagDelegate(clnt),
           m_client(clnt),
           m_socket(std::unique_ptr<StreamingSocket>(sock)),
-          m_queueSize((size_t)clnt->NUM_OF_BUFFERS * 8),
-          m_queueHighWaterMark((size_t)clnt->NUM_OF_BUFFERS * 7),
+          m_numBuffers(clnt->NUM_OF_BUFFERS),
+          m_queueSize((size_t)m_numBuffers * 8),
+          m_queueHighWaterMark((size_t)m_numBuffers * 7),
           m_writeQ(m_queueSize),
           m_readQ(m_queueSize),
           m_durationGlobal(TimeStatistic::getDuration("audio_stream")),
           m_durationLocal(TimeStatistic::getDuration(String("audio_stream.") + String(getTagId()), false, false)),
           m_readQMeter((size_t)(clnt->getSampleRate() / clnt->getSamplesPerBlock()) + 1),
-          m_readTimeoutMs((int)(clnt->getSamplesPerBlock() / clnt->getSampleRate() * 1000 - 1)) {
+          // below 2ms per block this would be 0, failing every direct read
+          m_readTimeoutMs(jmax(1, (int)(clnt->getSamplesPerBlock() / clnt->getSampleRate() * 1000 - 1))) {
         traceScope();
 
-        for (int i = 0; i < clnt->NUM_OF_BUFFERS; i++) {
+        for (int i = 0; i < m_numBuffers; i++) {
             AudioMidiBuffer buf;
             buf.channelsRequested = clnt->getChannelsOut();
             buf.samplesRequested = clnt->getSamplesPerBlock();
@@ -76,6 +78,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
     const SizeMeter& getReadQueueMeter() const { return m_readQMeter; }
     int getReadTimeoutMs() const { return m_readTimeoutMs; }
+    int getNumBuffers() const { return m_numBuffers; }
     uint64_t getReadErrors() const { return m_readErrors; }
 
     void run() {
@@ -145,14 +148,21 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         logln("audio streamer terminated");
     }
 
+    // After a pause in the transfer, everything still in the pipeline is old audio. Audio thread only: read() replaces it
+    // with silence, the sample count and with it the latency stays the same.
+    void muteBuffered() { m_muteSamples = m_numBuffers * m_client->getSamplesPerBlock(); }
+
     bool send(AudioBuffer<T>& buffer, MidiBuffer& midi, AudioPlayHead::PositionInfo& posInfo) {
         traceScope();
 
         if (m_error) {
+            // the caller would output the unprocessed and undelayed input otherwise
+            buffer.clear();
+            midi.clear();
             return false;
         }
 
-        traceln("  client: numBuffers=" << m_client->NUM_OF_BUFFERS << ", blockSize=" << m_client->getSamplesPerBlock()
+        traceln("  client: numBuffers=" << m_numBuffers << ", blockSize=" << m_client->getSamplesPerBlock()
                                         << ", fixed=" << (int)m_client->FIXED_OUTBOUND_BUFFER
                                         << ", isFx=" << (int)m_client->isFx());
         traceln("  queues: r.size=" << m_readQ.read_available() << ", w.size=" << m_writeQ.read_available());
@@ -160,8 +170,8 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
         TimeTrace::addTracePoint("as_prep");
 
-        if (m_client->NUM_OF_BUFFERS > 0) {
-            if ((m_client->LIVE_MODE && m_writeQ.read_available() > (size_t)m_client->NUM_OF_BUFFERS) ||
+        if (m_numBuffers > 0) {
+            if ((m_client->LIVE_MODE && m_writeQ.read_available() > (size_t)m_numBuffers) ||
                 m_writeQ.read_available() > m_queueHighWaterMark) {
                 logln("error: " << getInstanceString() << ": write queue full, dropping samples");
                 m_readErrors++;
@@ -261,18 +271,22 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     void read(AudioBuffer<T>& buffer, MidiBuffer& midi) {
         traceScope();
 
+        midi.clear();
+
         if (m_error) {
+            buffer.clear();
             return;
         }
 
-        midi.clear();
-
-        traceln("  client: num buffers=" << m_client->NUM_OF_BUFFERS);
+        traceln("  client: num buffers=" << m_numBuffers);
         traceln("  queues: r.size=" << m_readQ.read_available() << ", w.size=" << m_writeQ.read_available());
 
         AudioMidiBuffer buf;
 
-        if (m_client->NUM_OF_BUFFERS > 0) {
+        if (m_numBuffers > 0) {
+            int mute = jmin(m_muteSamples, buffer.getNumSamples());
+            m_muteSamples -= mute;
+
             if (m_readBuffer.workingSamples < buffer.getNumSamples()) {
                 traceln("  buffer (read): working samples=" << m_readBuffer.workingSamples << ",");
                 traceln("    channels=" << m_readBuffer.audio.getNumChannels()
@@ -288,6 +302,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                     m_readErrors++;
                     logln("error: " << getInstanceString() << ": waitRead failed");
                     TimeTrace::finishGroup("as_wait_read_failed");
+                    buffer.clear();
                     return;
                 }
 
@@ -305,6 +320,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                     TimeTrace::addTracePoint("as_copy_to_rbuf");
                 } else {
                     logln("error: " << getInstanceString() << ": read queue empty");
+                    buffer.clear();
                     return;
                 }
             }
@@ -324,6 +340,11 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             }
 
             m_readBuffer.copyToAndConsume(buffer, midi, maxCh, buffer.getNumSamples());
+
+            if (mute > 0) {
+                buffer.clear(0, mute);
+                midi.clear(0, mute);
+            }
 
             traceln("  buffer (read, after consume): working samples=" << m_readBuffer.workingSamples << ",");
             traceln("    channels=" << m_readBuffer.audio.getNumChannels()
@@ -360,6 +381,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 if (!readInternal(m_readMsg, m_readBuffer, &err)) {
                     logln("error: " << getInstanceString() << ": read failed: " << err.toString());
                     setError();
+                    buffer.clear();
                     return;
                 }
             }
@@ -561,6 +583,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
     Client* m_client;
     std::unique_ptr<StreamingSocket> m_socket;
+    // the setting can change at any time, this stream keeps the value it was prefilled with
+    const int m_numBuffers;
+    int m_muteSamples = 0;
+    bool m_readRequested = false;  // guarded by m_readMtx
     size_t m_queueSize, m_queueHighWaterMark;
     boost::lockfree::spsc_queue<AudioMidiBuffer> m_writeQ, m_readQ;
     std::mutex m_writeMtx, m_readMtx, m_sockMtx;
@@ -633,6 +659,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             m_ioDataReady.reset();
         }
         std::lock_guard<std::mutex> lock(m_readMtx);
+        m_readRequested = true;
         m_readCv.notify_one();
     }
 
@@ -640,12 +667,12 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         traceScope();
         if (m_queueSize > 0) {
             m_readQMeter.update(m_readQ.read_available());
-            if (m_client->NUM_OF_BUFFERS > 1 && m_readQ.read_available() < (size_t)(m_client->NUM_OF_BUFFERS / 2) &&
+            if (m_numBuffers > 1 && m_readQ.read_available() < (size_t)(m_numBuffers / 2) &&
                 m_readQ.read_available() > 0) {
                 logln("warning: " << getInstanceString() << ": input buffer below 50% (" << m_readQ.read_available()
-                                  << "/" << m_client->NUM_OF_BUFFERS << ")");
+                                  << "/" << m_numBuffers << ")");
             } else if (m_readQ.read_available() == 0) {
-                if (m_client->NUM_OF_BUFFERS > 1) {
+                if (m_numBuffers > 1) {
                     logln("warning: " << getInstanceString()
                                       << ": read queue empty, waiting for data, try to increase the buffer");
                 }
@@ -659,7 +686,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         } else {
             if (!m_error && !threadShouldExit()) {
                 std::unique_lock<std::mutex> lock(m_readMtx);
-                return m_readCv.wait_for(lock, std::chrono::milliseconds(100)) == std::cv_status::no_timeout;
+                // a flag, as the request can arrive before we get here
+                m_readCv.wait_for(lock, std::chrono::milliseconds(100),
+                                  [this] { return m_readRequested || threadShouldExit(); });
+                return std::exchange(m_readRequested, false);
             }
         }
         return true;

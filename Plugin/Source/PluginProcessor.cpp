@@ -108,24 +108,20 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
     m_client->setOnConnectCallback(safeLambda([this] {
         traceScope();
         logln("connected");
-        bool updLatency = false;
         AutomationParams automationParams;
         int idx = 0;
         {
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
             for (auto& p : m_loadedPlugins) {
-                if (addLoadedPlugin(idx++, p, automationParams)) {
-                    updLatency = true;
-                }
+                addLoadedPlugin(idx++, p, automationParams);
             }
             // failed slots stay in the chain (the server passes audio through them), so the chain is loaded
             m_loadedPluginsOk = true;
         }
         m_client->setLoadedPluginsString(getLoadedPluginsString());
 
-        if (updLatency) {
-            updateLatency();
-        }
+        // the new stream can have a different number of buffers than the last one
+        updateLatency();
 
         runOnMsgThreadAsync([this, automationParams] {
             traceScope();
@@ -698,15 +694,6 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 #else
     ignoreUnused(m_midiIsPlaying);
     ignoreUnused(m_blocksWithoutMidi);
-
-    // clear inactive outputs if we need no mapping, as the mapper takes care otherwise
-    if (sendBuffer == &buffer) {
-        for (int ch = 0; ch < buffer.getNumChannels(); ch++) {
-            if (!m_activeChannels.isOutputActive(ch)) {
-                buffer.clear(ch, 0, buffer.getNumSamples());
-            }
-        }
-    }
 #endif
 
     if (Tracer::isEnabled()) {
@@ -747,6 +734,10 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
                     traceCtx->add("pb_ch_map");
                     traceCtx->startGroup();
 
+                    if (m_streamStale.exchange(false)) {
+                        streamer->muteBuffered();
+                    }
+
                     bool sendOk = streamer->send(*sendBuffer, midiMessages, posInfo);
 
                     traceCtx->finishGroup("pb_send");
@@ -759,6 +750,18 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
                     traceCtx->finishGroup("pb_read");
 
                     m_channelMapper.mapReverse(sendBuffer, &buffer);
+
+#if !JucePlugin_IsSynth && !JucePlugin_IsMidiEffect
+                    // clear inactive outputs if we need no mapping, as the mapper takes care otherwise. Only now, the
+                    // same channels can be active inputs
+                    if (sendBuffer == &buffer) {
+                        for (int ch = 0; ch < buffer.getNumChannels(); ch++) {
+                            if (!m_activeChannels.isOutputActive(ch)) {
+                                buffer.clear(ch, 0, buffer.getNumSamples());
+                            }
+                        }
+                    }
+#endif
 
                     traceCtx->add("pb_ch_map_reverse");
 
@@ -804,6 +807,7 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
         }
 #endif
     } else {
+        m_streamStale = true;
         buffer.clear();
     }
 
@@ -821,6 +825,8 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 template <typename T>
 void PluginProcessor::processBlockBypassedInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer) {
     traceScope();
+
+    m_streamStale = true;
 
     if (getLatencySamples() == 0) {
         return;
@@ -1019,7 +1025,7 @@ bool PluginProcessor::setState(const json& j) {
         requestedServer = m_servers[activeServer];
     }
 
-    if (m_loadedPluginsOk && m_client->isReadyLockFree() &&
+    if (m_loadedPluginsOk && m_client->isReadyLockFree() && !m_client->isReconnectPending() &&
         (requestedServer.isEmpty() || isActiveServer(ServerInfo(requestedServer)))) {
         std::vector<LoadedPlugin> next;
         if (jsonHasValue(j, "loadedPlugins")) {

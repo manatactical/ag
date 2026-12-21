@@ -53,6 +53,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     void prepareToPlay(double sampleRate, int blockSize) override;
     void releaseResources() override;
+    void reset() override { m_streamStale = true; }
 
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     Array<std::pair<short, short>> getAUChannelInfo() const override;
@@ -554,6 +555,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     AudioRingBuffer<float> m_bypassBufferF;
     AudioRingBuffer<double> m_bypassBufferD;
     std::mutex m_bypassBufferMtx;
+    std::atomic_bool m_streamStale{false};  // audio was held back, see AudioStreamer::muteBuffered()
     AudioBuffer<float> m_sendTmpBufferF;
     AudioBuffer<double> m_sendTmpBufferD;
     std::atomic_bool m_latencyUpdatePending{false};

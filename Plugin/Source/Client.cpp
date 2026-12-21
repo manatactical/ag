@@ -43,7 +43,6 @@ void Client::run() {
     uint32 syncSeconds = 10;
     uint32 loops = 0;
     MessageFactory msgFactory(this);
-    bool lastState = isReady();
     while (!threadShouldExit()) {
 #ifndef AG_UNIT_TESTS
         // Check for config updates from other clients
@@ -116,17 +115,9 @@ void Client::run() {
             logln("(re)connecting...");
             close();
             init();
-            bool newState = m_ready;
-            if (newState) {
-                if (m_onConnectCallback) {
-                    m_onConnectCallback();
-                }
-            } else if (lastState) {
-                if (m_onCloseCallback) {
-                    m_onCloseCallback();
-                }
+            if (m_ready && m_onConnectCallback) {
+                m_onConnectCallback();
             }
-            lastState = newState;
         }
 
         // CPU load update
@@ -336,6 +327,7 @@ void Client::init(int channelsIn, int channelsOut, int channelsSC, double rate, 
         m_doublePrecission = doublePrecission;
         m_needsReconnect = true;
         m_ready = false;
+        m_streamerNumBuffers = -1;
         logln("init: paramater change, requesting reconnect");
     }
 }
@@ -451,9 +443,11 @@ void Client::init() {
             std::lock_guard<std::mutex> audiolck(m_audioMtx);
             if (m_doublePrecission) {
                 m_audioStreamerD = std::make_shared<AudioStreamer<double>>(this, audioSock);
+                m_streamerNumBuffers = m_audioStreamerD->getNumBuffers();
                 m_audioStreamerD->startRealtimeThread(opts);
             } else {
                 m_audioStreamerF = std::make_shared<AudioStreamer<float>>(this, audioSock);
+                m_streamerNumBuffers = m_audioStreamerF->getNumBuffers();
                 m_audioStreamerF->startRealtimeThread(opts);
             }
         } else {
@@ -473,6 +467,7 @@ void Client::init() {
 
         m_ready = true;
         m_error = false;
+        m_connected = true;
         {
             // setServer() may have switched servers while we were connecting (e.g. on session restore)
             std::lock_guard<std::mutex> lock(m_srvMtx);
@@ -510,7 +505,8 @@ bool Client::isReadyLockFree() { return !m_error && m_ready; }
 
 void Client::close() {
     traceScope();
-    if (m_ready) {
+    // not m_ready: isReady() clears that before the reconnect gets here
+    if (m_connected.exchange(false)) {
         logln("closing");
         if (m_onCloseCallback) {
             m_onCloseCallback();
@@ -548,6 +544,7 @@ void Client::close() {
         m_audioStreamerF->waitForThreadToExit(100);
         m_audioStreamerF.reset();
     }
+    m_streamerNumBuffers = -1;
     m_audioMtx.unlock();
 }
 
