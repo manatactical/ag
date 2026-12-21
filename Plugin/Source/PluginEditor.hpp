@@ -59,12 +59,6 @@ class PluginEditor : public AudioProcessorEditor,
     PluginButton m_newPluginButton;
     ImageComponent m_pluginScreen;
     bool m_pluginScreenEmpty = true;
-    // latest decoded frame, handed from the screen receiver to the message thread
-    std::mutex m_frameMtx;
-    std::shared_ptr<Image> m_frame;
-    int m_frameWidth = 0;
-    int m_frameHeight = 0;
-    bool m_framePending = false;
     std::atomic_bool m_wantsScreenUpdates{false};
     GenericEditor m_genericEditor;
     Viewport m_genericEditorView;
