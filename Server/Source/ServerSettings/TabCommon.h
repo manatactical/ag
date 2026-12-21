@@ -60,6 +60,7 @@ struct MainSettings {
     const String& name;
     int id;
     int mode;
+    const String& bindAddress;
 };
 
 struct FormatSettings {
@@ -83,4 +84,6 @@ struct CaptureSettings {
     int offsetX;
     int offsetY;
     float screenQuality;
+    int windowX;
+    int windowY;
 };

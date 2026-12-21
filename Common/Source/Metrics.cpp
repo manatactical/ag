@@ -23,11 +23,8 @@ void TimeStatistic::update(double t) {
         std::lock_guard<std::mutex> lock(m_timesMtx);
         m_times[m_timesIdx].push_back(t);
     }
-    {
-        std::lock_guard<std::mutex> lock(m_mostRecentMtx);
-        m_mostRecentTimes[m_mostRecentIdx++] = t;
-        m_mostRecentIdx %= m_mostRecentTimes.size();
-    }
+    m_mostRecentTimes[m_mostRecentIdx.fetch_add(1, std::memory_order_relaxed) % m_mostRecentTimes.size()].store(
+        t, std::memory_order_relaxed);
 }
 
 void TimeStatistic::aggregate() {
@@ -129,11 +126,8 @@ TimeStatistic::Histogram TimeStatistic::get1minHistogram() {
 
 double TimeStatistic::getMostRecentAverage() {
     double total = 0.0;
-    {
-        std::lock_guard<std::mutex> lock(m_mostRecentMtx);
-        for (auto t : m_mostRecentTimes) {
-            total += t;
-        }
+    for (auto& t : m_mostRecentTimes) {
+        total += t.load(std::memory_order_relaxed);
     }
     return total / m_mostRecentTimes.size();
 }

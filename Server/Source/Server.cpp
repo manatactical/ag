@@ -167,6 +167,9 @@ void Server::loadConfig() {
     m_screenMouseOffsetX = jsonGetValue(cfg, "ScreenMouseOffsetX", m_screenMouseOffsetX);
     m_screenMouseOffsetY = jsonGetValue(cfg, "ScreenMouseOffsetY", m_screenMouseOffsetY);
     m_pluginWindowsOnTop = jsonGetValue(cfg, "PluginWindowsOnTop", m_pluginWindowsOnTop);
+    m_pluginWindowX = jmax(0, jsonGetValue(cfg, "PluginWindowX", m_pluginWindowX));
+    m_pluginWindowY = jmax(0, jsonGetValue(cfg, "PluginWindowY", m_pluginWindowY));
+    m_bindAddress = jsonGetValue(cfg, "BindAddress", m_bindAddress).trim();
     m_scanForPlugins = jsonGetValue(cfg, "ScanForPlugins", m_scanForPlugins);
     m_crashReporting = jsonGetValue(cfg, "CrashReporting", m_crashReporting);
     m_processingTraceTresholdMs = jsonGetValue(cfg, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
@@ -229,6 +232,9 @@ void Server::saveConfig() {
     j["ScreenMouseOffsetX"] = m_screenMouseOffsetX;
     j["ScreenMouseOffsetY"] = m_screenMouseOffsetY;
     j["PluginWindowsOnTop"] = m_pluginWindowsOnTop;
+    j["PluginWindowX"] = m_pluginWindowX;
+    j["PluginWindowY"] = m_pluginWindowY;
+    j["BindAddress"] = m_bindAddress.toStdString();
     j["ExcludePlugins"] = json::array();
     for (auto& p : m_pluginExclude) {
         j["ExcludePlugins"].push_back(p.toStdString());
@@ -1112,51 +1118,87 @@ void Server::run() {
     }
 }
 
-void Server::checkPort() {
+std::vector<std::pair<int, String>> Server::findPortHolders() {
     int port = m_port + getId();
+    std::vector<std::pair<int, String>> holders;
     ChildProcess proc;
     StringArray args;
 #ifdef JUCE_MAC
-    // Waves is spawning a WavesLocalServer on macOS, that inherits the AG master socket and thus blocks the AG
-    // server port. Trying to automatically kill any process, that binds to the AG server port before creating the
-    // master socket.
     args.add("lsof");
     args.add("-nP");
     args.add("-iTCP:" + String(port));
     if (proc.start(args, ChildProcess::wantStdOut)) {
-        bool killed = false;
-        std::regex re("^[^ ]+ +(\\d+) +.*\\(LISTEN\\)$");
+        std::regex re("^([^ ]+) +(\\d+) +.*\\(LISTEN\\)$");
         std::smatch match;
         auto out = proc.readAllProcessOutput();
         for (auto& line : StringArray::fromLines(out)) {
             auto lineStd = line.toStdString();
             if (std::regex_search(lineStd, match, re)) {
-                auto pid = String(match[1]);
-                logln("about to kill process " << pid << " that blocks server port " << port);
-                ChildProcess kproc;
-                kproc.start("kill " + pid);
-                killed = true;
+                holders.emplace_back(String(match[2]).getIntValue(), String(match[1]));
             }
-        }
-        if (killed) {
-            sleep(3000);
         }
     }
 #elif JUCE_WINDOWS
+    // prints "<pid> <process name>"; no double quotes, as the argument gets quoted by ChildProcess
     args.add("powershell");
     args.add("-Command");
-    args.add("& {(Get-NetTCPConnection -LocalPort " + String(port) + ").OwningProcess}");
+    args.add("& {$c = Get-NetTCPConnection -LocalPort " + String(port) +
+             " | Select-Object -First 1; if ($c) { $n = (Get-Process -Id $c.OwningProcess).ProcessName; "
+             "Write-Output ($c.OwningProcess.ToString() + ' ' + $n) }}");
     if (proc.start(args, ChildProcess::wantStdOut)) {
         auto out = proc.readAllProcessOutput().trim();
-        if (out.isNotEmpty() && out.containsOnly("0123456789")) {
-            int pid = out.getIntValue();
-            logln("about to kill process " << pid << " that blocks server port " << port);
-            ChildProcess kproc;
-            kproc.start("taskkill /T /F /PID " + String(pid));
-            sleep(3000);
+        int pid = out.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+        if (pid > 0) {
+            holders.emplace_back(pid, out.fromFirstOccurrenceOf(" ", false, false).trim());
         }
     }
 #endif
+    return holders;
+}
+
+void Server::checkPort() {
+    int port = m_port + getId();
+#ifdef JUCE_MAC
+    // Waves is spawning a WavesLocalServer on macOS, that inherits the AG master socket and thus blocks the AG
+    // server port. Trying to automatically kill any process, that binds to the AG server port before creating the
+    // master socket.
+    bool killed = false;
+    for (auto& holder : findPortHolders()) {
+        auto pid = String(holder.first);
+        logln("about to kill process " << pid << " that blocks server port " << port);
+        ChildProcess kproc;
+        kproc.start("kill " + pid);
+        killed = true;
+    }
+    if (killed) {
+        sleep(3000);
+    }
+#elif JUCE_WINDOWS
+    for (auto& holder : findPortHolders()) {
+        logln("about to kill process " << holder.first << " that blocks server port " << port);
+        ChildProcess kproc;
+        kproc.start("taskkill /T /F /PID " + String(holder.first));
+        sleep(3000);
+    }
+#endif
+}
+
+String Server::getBindHost() const {
+    // an explicit host (sandbox mode) wins over the config
+    auto host = m_host.isNotEmpty() ? m_host : m_bindAddress;
+    if (host.isEmpty()) {
+        return {};
+    }
+    // the listener is an IPv6 socket, IPv4 addresses have to be passed in the mapped form
+    if (host.containsChar(':')) {
+        if (host.containsOnly("0123456789abcdefABCDEF:.")) {
+            return host;
+        }
+    } else if (IPAddress(host).toString() == host) {
+        return "::ffff:" + host;
+    }
+    logln("ignoring invalid bind address '" << host << "', binding to all interfaces");
+    return {};
 }
 
 void Server::runServer() {
@@ -1164,7 +1206,19 @@ void Server::runServer() {
 
     getApp()->setSplashInfo("Loading plugins cache...");
 
-    if ((m_scanForPlugins || getOpt("ScanForPlugins", false)) && !getOpt("NoScanForPlugins", false)) {
+    bool scan = (m_scanForPlugins || getOpt("ScanForPlugins", false)) && !getOpt("NoScanForPlugins", false);
+    // ask before the first scan, but never when the scan was requested explicitly (rescan menu entries)
+    if (scan && !getOpt("ScanForPlugins", false) &&
+        !File(Defaults::getConfigFileName(Defaults::ConfigPluginCache, {{"id", String(getId())}})).existsAsFile() &&
+        !File(Defaults::getConfigFileName(Defaults::ConfigPluginCache, {{"id", "0"}})).existsAsFile()) {
+        runOnMsgThreadSync([&] {
+            scan = AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Scan Plugins",
+                                                "No plugins have been scanned yet. Scan now? This can take a while. "
+                                                "You can scan later using \"Rescan\" in the server menu.",
+                                                "Scan", "Not now");
+        });
+    }
+    if (scan) {
         scanForPlugins();
     } else {
         loadKnownPluginList();
@@ -1232,8 +1286,9 @@ void Server::runServer() {
         }
     }
 
-    logln("creating listener " << (m_host.length() == 0 ? "*" : m_host) << ":" << (m_port + getId()));
-    if (m_masterSocket.createListener6(m_port + getId(), m_host)) {
+    auto bindHost = getBindHost();
+    logln("creating listener " << (bindHost.isEmpty() ? "*" : bindHost) << ":" << (m_port + getId()));
+    if (m_masterSocket.createListener6(m_port + getId(), bindHost)) {
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         m_workerReaper = std::make_unique<WorkerReaper>(*this);
         while (!threadShouldExit()) {
@@ -1408,15 +1463,24 @@ void Server::runServer() {
             m_sandboxes.clear();
         }
     } else {
-        logln("failed to create master listener");
-        runOnMsgThreadAsync([this] {
+        // look up the holder here, the lookup spawns a process and must not block the message thread
+        String reason;
+        auto holders = findPortHolders();
+        if (!holders.empty()) {
+            reason << "Port " << (m_port + getId()) << " is in use by " << holders[0].second << " (PID "
+                   << holders[0].first << "). You have to terminate it.";
+        } else {
+            reason << "Port " << (m_port + getId())
+                   << " is not held by a listening process. A firewall or security tool or a wrong bind address "
+                      "may be the cause.";
+        }
+        logln("failed to create master listener: " << reason);
+        runOnMsgThreadAsync([this, reason] {
             traceScope();
             uint32 ec = App::EXIT_OK;
             if (AlertWindow::showOkCancelBox(AlertWindow::WarningIcon, "Error",
                                              "AudioGridder failed to bind to the server port " +
-                                                 String(m_port + getId()) +
-                                                 "!\n\nYou have to terminate the application that is blocking the port."
-                                                 "\n\nTry again?",
+                                                 String(m_port + getId()) + "!\n\n" + reason + "\n\nTry again?",
                                              "Yes", "No")) {
                 ec = App::EXIT_RESTART;
                 logln("restarting server by user choice");
@@ -1562,7 +1626,7 @@ void Server::runSandboxPlugin() {
             return;
         }
     } else {
-        if (!workerMasterSocket->createListener6(m_port, m_host)) {
+        if (!workerMasterSocket->createListener6(m_port, getBindHost())) {
             logln("failed to create worker listener");
             getApp()->prepareShutdown(App::EXIT_SANDBOX_BIND_ERROR);
             return;
@@ -1631,7 +1695,7 @@ bool Server::createWorkerListener(std::shared_ptr<StreamingSocket> sock, bool is
             sock->createListener(socketPath);
         }
     } else {
-        while (!sock->createListener6(workerPort, m_host)) {
+        while (!sock->createListener6(workerPort, getBindHost())) {
             if (++workerPort > workerPortMax) {
                 break;
             }

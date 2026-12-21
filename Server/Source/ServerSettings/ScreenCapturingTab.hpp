@@ -24,12 +24,13 @@ class ScreenCapturingTab : public juce::Component
     bool getDiffDetectionEnabled() { return m_screenDiffDetection.getToggleState(); }
     String getJpgQualityText() { return m_screenJpgQuality.getText(); }
     String getMouseOffsetXYText() { return m_screenMouseOffsetXY.getText(); }
+    String getWindowOffsetXYText() { return m_pluginWindowOffsetXY.getText(); }
   private:
     ComboBox m_screenCapturingMode, m_screenCapturingQuality;
     ToggleButton m_pluginWindowsOnTop, m_screenDiffDetection;
-    TextEditor m_screenJpgQuality, m_screenMouseOffsetXY;
+    TextEditor m_screenJpgQuality, m_screenMouseOffsetXY, m_pluginWindowOffsetXY;
     Label m_screenCapturingModeLbl, m_screenCapturingQualityLbl, m_pluginWindowsOnTopLbl,
-          m_screenDiffDetectionLbl, m_screenJpgQualityLbl, m_screenMouseOffsetXYLbl;
+          m_screenDiffDetectionLbl, m_screenJpgQualityLbl, m_screenMouseOffsetXYLbl, m_pluginWindowOffsetXYLbl;
 };
 
 }  // namespace e47

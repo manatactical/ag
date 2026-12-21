@@ -3,6 +3,12 @@
 Picked from the open upstream issues (apohl79/audiogridder, checked 2026-12-21).
 Ranked by user value against effort. Each one fits the existing architecture.
 
+## Status on branch `mana` (2026-12-21, built but not run against a live server)
+
+- **Done:** #968, #1027 (common chain prefix is kept, the rest reloads), #1387 (bind error names the port holder, "Test Connections..." in the plugin's server menu), #1084, #1147, #1119, #1212 / #1193 (plugin window offset), #1111 / #1112 (monitor window can be dragged; the position is not kept across restarts).
+- **Partly done:** #1260 (native save dialog that remembers the last folder; no Cmd/Ctrl-N, the DAW owns that key), #233 (bind address for the server; mDNS still answers on all interfaces).
+- **Open:** #1214, #1215, #1345, #1194 (display chooser).
+
 ## Tier 1: high value, small to medium effort
 
 ### 1. Bypass missing plugins instead of muting the chain (#968)

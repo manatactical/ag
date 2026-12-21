@@ -9,7 +9,10 @@
 #define Metrics_hpp
 
 #include <JuceHeader.h>
+#include <atomic>
+#include <cstring>
 #include <unordered_map>
+#include <vector>
 
 #include "SharedInstance.hpp"
 #include "Utils.hpp"
@@ -244,7 +247,11 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     };
 
     TimeStatistic(size_t numOfBins = 10, double binSize = 2 /* ms */)
-        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize) {}
+        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize) {
+        // update() runs on audio threads, don't grow the vectors there for the first blocks
+        m_times[0].reserve(1024);
+        m_times[1].reserve(1024);
+    }
     ~TimeStatistic() override {}
 
     void update(double t);
@@ -282,9 +289,9 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     uint8 m_timesIdx = 0;
     std::vector<Histogram> m_1minValues;
     std::mutex m_1minValuesMtx;
-    std::vector<double> m_mostRecentTimes;
-    size_t m_mostRecentIdx = 0;
-    std::mutex m_mostRecentMtx;
+    // lock free ring, written by audio threads; a stale or mixed read only skews a 32 sample average
+    std::vector<std::atomic<double>> m_mostRecentTimes;
+    std::atomic<size_t> m_mostRecentIdx{0};
     size_t m_numOfBins;
     double m_binSize;
     Meter m_meter;
@@ -360,9 +367,19 @@ class TimeTrace {
             records.add(std::move(r));
         }
 
-        void startGroup() { add({}, Record::START_GROUP); }
+        // literals: no String is built on the audio thread
+        void add(const char* name, Record::Type type = Record::TRACE) {
+            Record r;
+            r.timeSpentMs = durationInc.update();
+            r.type = type;
+            strncpy(r.name, name, sizeof(r.name) - 1);
+            records.add(std::move(r));
+        }
+
+        void startGroup() { add("", Record::START_GROUP); }
 
         void finishGroup(const String& name) { add(name, Record::FINISH_GROUP); }
+        void finishGroup(const char* name) { add(name, Record::FINISH_GROUP); }
 
         void calcTotalMs() { total = durationTotal.update(); }
 
@@ -429,6 +446,12 @@ class TimeTrace {
         }
     }
 
+    static inline void addTracePoint(const char* name) {
+        if (auto ctx = getTraceContext()) {
+            ctx->add(name);
+        }
+    }
+
     static inline void startGroup() {
         if (auto ctx = getTraceContext()) {
             ctx->startGroup();
@@ -436,6 +459,12 @@ class TimeTrace {
     }
 
     static inline void finishGroup(const String& name) {
+        if (auto ctx = getTraceContext()) {
+            ctx->finishGroup(name);
+        }
+    }
+
+    static inline void finishGroup(const char* name) {
         if (auto ctx = getTraceContext()) {
             ctx->finishGroup(name);
         }

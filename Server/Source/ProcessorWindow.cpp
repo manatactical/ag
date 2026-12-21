@@ -281,14 +281,21 @@ void ProcessorWindow::createEditor() {
             setContentNonOwned(m_editor, true);
             bool slm = false;
             bool wot = false;
+            int offX = 0, offY = 0;
             if (auto srv = getApp()->getServer()) {
                 slm = srv->getScreenLocalMode();
                 wot = srv->getPluginWindowsOnTop();
+                offX = srv->getPluginWindowX();
+                offY = srv->getPluginWindowY();
             }
             if (slm) {
                 setTopLeftPosition({getX(), getY()});
             } else {
-                setTopLeftPosition(userRect.getTopLeft());
+                // keep the window inside the user area, the capture rect follows the window position
+                auto maxX = jmax(userRect.getX(), userRect.getRight() - getWidth());
+                auto maxY = jmax(userRect.getY(), userRect.getBottom() - getHeight());
+                setTopLeftPosition(jlimit(userRect.getX(), maxX, userRect.getX() + offX),
+                                   jlimit(userRect.getY(), maxY, userRect.getY() + offY));
             }
             if (wot) {
                 setAlwaysOnTop(true);

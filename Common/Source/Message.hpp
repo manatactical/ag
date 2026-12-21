@@ -8,6 +8,9 @@
 #ifndef Message_hpp
 #define Message_hpp
 
+#include <cstring>
+#include <vector>
+
 #include "json.hpp"
 
 using json = nlohmann::json;
@@ -233,29 +236,8 @@ class AudioMessage : public LogTagDelegate {
         m_reqHeader.numMidiEvents = midi.getNumEvents();
         m_reqHeader.traceId = TimeTrace::getTraceId();
         if (nullptr != socket && socket->isConnected()) {
-            if (!send(socket, reinterpret_cast<const char*>(&m_reqHeader), sizeof(m_reqHeader), e, &metric)) {
-                return false;
-            }
-            for (int chan = 0; chan < m_reqHeader.channels; ++chan) {
-                if (!send(socket, reinterpret_cast<const char*>(buffer.getReadPointer(chan)),
-                          m_reqHeader.samples * (int)sizeof(T), e, &metric)) {
-                    return false;
-                }
-            }
-            MidiHeader midiHdr;
-            for (auto midiIt = midi.begin(); midiIt != midi.end(); midiIt++) {
-                midiHdr.size = (*midiIt).numBytes;
-                midiHdr.sampleNumber = (*midiIt).samplePosition;
-                if (!send(socket, reinterpret_cast<const char*>(&midiHdr), sizeof(midiHdr), e, &metric)) {
-                    return false;
-                }
-                if (!send(socket, reinterpret_cast<const char*>((*midiIt).data), midiHdr.size, e, &metric)) {
-                    return false;
-                }
-            }
-            if (!send(socket, reinterpret_cast<const char*>(&posInfo), sizeof(posInfo), e, &metric)) {
-                return false;
-            }
+            return sendMessage(socket, &m_reqHeader, sizeof(m_reqHeader), buffer, m_reqHeader.channels,
+                               m_reqHeader.samples, midi, &posInfo, sizeof(posInfo), e, metric);
         }
         return true;
     }
@@ -269,26 +251,8 @@ class AudioMessage : public LogTagDelegate {
         m_resHeader.latencySamples = latencySamples;
         m_resHeader.numMidiEvents = midi.getNumEvents();
         if (nullptr != socket && socket->isConnected()) {
-            if (!send(socket, reinterpret_cast<const char*>(&m_resHeader), sizeof(m_resHeader), e, &metric)) {
-                return false;
-            }
-            for (int chan = 0; chan < m_resHeader.channels; ++chan) {
-                if (!send(socket, reinterpret_cast<const char*>(buffer.getReadPointer(chan)),
-                          m_resHeader.samples * (int)sizeof(T), e, &metric)) {
-                    return false;
-                }
-            }
-            MidiHeader midiHdr;
-            for (auto midiIt = midi.begin(); midiIt != midi.end(); midiIt++) {
-                midiHdr.size = (*midiIt).numBytes;
-                midiHdr.sampleNumber = (*midiIt).samplePosition;
-                if (!send(socket, reinterpret_cast<const char*>(&midiHdr), sizeof(midiHdr), e, &metric)) {
-                    return false;
-                }
-                if (!send(socket, reinterpret_cast<const char*>((*midiIt).data), midiHdr.size, e, &metric)) {
-                    return false;
-                }
-            }
+            return sendMessage(socket, &m_resHeader, sizeof(m_resHeader), buffer, m_resHeader.channels,
+                               m_resHeader.samples, midi, nullptr, 0, e, metric);
         }
         return true;
     }
@@ -309,7 +273,6 @@ class AudioMessage : public LogTagDelegate {
             traceln("  buffer: channels=" << buffer.getNumChannels() << ", samples=" << buffer.getNumSamples());
             traceln("  header: channels=" << m_resHeader.channels << ", samples=" << m_resHeader.samples);
 
-            bool needTmpBuffer = false;
             int channels = jmin(buffer.getNumChannels(), m_resHeader.channels);
             int samples = jmin(buffer.getNumSamples(), m_resHeader.samples);
 
@@ -318,7 +281,6 @@ class AudioMessage : public LogTagDelegate {
                       << (m_resHeader.channels - channels)
                       << " channels less then what was received from the server, discarding audio "
                          "data");
-                needTmpBuffer = true;
             }
 
             if (m_resHeader.channels < buffer.getNumChannels()) {
@@ -330,7 +292,6 @@ class AudioMessage : public LogTagDelegate {
                 logln(
                     "warning: target buffer has less samples then what was received from the server, discarding audio "
                     "data");
-                needTmpBuffer = true;
             }
 
             if (m_resHeader.samples < buffer.getNumSamples()) {
@@ -339,33 +300,16 @@ class AudioMessage : public LogTagDelegate {
                     "expected");
             }
 
-            auto readAudio = [&](AudioBuffer<T>* targetBuffer) {
-                for (int chan = 0; chan < m_resHeader.channels; ++chan) {
-                    if (!read(socket, targetBuffer->getWritePointer(chan), m_resHeader.samples * (int)sizeof(T),
-                              1000, e, &metric)) {
-                        MessageHelper::seterrstr(e, "audio data");
-                        return false;
-                    }
-                }
-                return true;
-            };
-
-            if (needTmpBuffer) {
-                AudioBuffer<T> tmpBuf(m_resHeader.channels, m_resHeader.samples);
-                if (!readAudio(&tmpBuf)) {
-                    return false;
-                }
-                for (int chan = 0; chan < channels; chan++) {
-                    buffer.copyFrom(chan, 0, tmpBuf, chan, 0, samples);
-                }
-            } else {
-                if (!readAudio(&buffer)) {
-                    return false;
-                }
+            // all channels arrive back to back, read them with one call
+            size_t audioSize = (size_t)m_resHeader.channels * (size_t)m_resHeader.samples * sizeof(T);
+            if (!readBody(socket, audioSize, 1000 * jmax(1, m_resHeader.channels), e, metric)) {
+                MessageHelper::seterrstr(e, "audio data");
+                return false;
             }
+            copyAudio(buffer, channels, samples, m_resHeader.samples);
 
             midi.clear();
-            std::vector<char> midiData;
+            auto& midiData = m_midiData;
             MidiHeader midiHdr;
             for (int i = 0; i < m_resHeader.numMidiEvents; i++) {
                 if (!read(socket, &midiHdr, sizeof(midiHdr), 1000, e, &metric)) {
@@ -427,19 +371,27 @@ class AudioMessage : public LogTagDelegate {
                                 jmax(m_reqHeader.samples, m_reqHeader.samplesRequested), false, true);
             }
 
-            // Read the channel data from the client, if any
-            for (int chan = 0; chan < m_reqHeader.channels; ++chan) {
-                char* data = m_reqHeader.isDouble ? reinterpret_cast<char*>(bufferD.getWritePointer(chan))
-                                                  : reinterpret_cast<char*>(bufferF.getWritePointer(chan));
-                if (!read(socket, data, size, BODY_TIMEOUT_MS, e, &metric)) {
-                    MessageHelper::seterrstr(e, "audio data");
-                    return false;
-                }
+            // Read the channel data from the client, if any. Without midi events the position info follows
+            // directly, so get it with the same call.
+            size_t audioSize = (size_t)m_reqHeader.channels * (size_t)size;
+            bool withPos = m_reqHeader.numMidiEvents == 0;
+            if (!readBody(socket, audioSize + (withPos ? sizeof(posInfo) : 0),
+                          BODY_TIMEOUT_MS * (jmax(1, m_reqHeader.channels) + (withPos ? 1 : 0)), e, metric)) {
+                MessageHelper::seterrstr(e, withPos ? "audio data or pos info" : "audio data");
+                return false;
+            }
+            if (m_reqHeader.isDouble) {
+                copyAudio(bufferD, m_reqHeader.channels, m_reqHeader.samples, m_reqHeader.samples);
+            } else {
+                copyAudio(bufferF, m_reqHeader.channels, m_reqHeader.samples, m_reqHeader.samples);
+            }
+            if (withPos) {
+                memcpy(static_cast<void*>(&posInfo), m_rxBuf.data() + audioSize, sizeof(posInfo));
             }
 
             midi.clear();
 
-            std::vector<char> midiData;
+            auto& midiData = m_midiData;
             for (int i = 0; i < m_reqHeader.numMidiEvents; i++) {
                 MidiHeader midiHdr;
                 if (!read(socket, &midiHdr, sizeof(midiHdr), BODY_TIMEOUT_MS, e, &metric)) {
@@ -464,7 +416,7 @@ class AudioMessage : public LogTagDelegate {
                 }
             }
 
-            if (!read(socket, &posInfo, sizeof(posInfo), BODY_TIMEOUT_MS, e, &metric)) {
+            if (!withPos && !read(socket, &posInfo, sizeof(posInfo), BODY_TIMEOUT_MS, e, &metric)) {
                 MessageHelper::seterrstr(e, "pos info");
                 return false;
             }
@@ -480,6 +432,65 @@ class AudioMessage : public LogTagDelegate {
   private:
     RequestHeader m_reqHeader;
     ResponseHeader m_resHeader;
+    // reused between messages, they only grow
+    std::vector<char> m_txBuf, m_rxBuf, m_midiData;
+
+    // Wire layout: header, channel data (channel after channel), midi events (MidiHeader + data each), tail.
+    // Everything goes out with one write, so a block does not get split into many TCP segments.
+    template <typename T>
+    bool sendMessage(StreamingSocket* socket, const void* hdr, size_t hdrSize, AudioBuffer<T>& buffer, int channels,
+                     int samples, MidiBuffer& midi, const void* tail, size_t tailSize, MessageHelper::Error* e,
+                     Meter& metric) {
+        if (channels > buffer.getNumChannels() || samples > buffer.getNumSamples()) {
+            MessageHelper::seterr(e, MessageHelper::E_DATA, "invalid audio buffer");
+            traceln("failed: buffer smaller than the header");
+            return false;
+        }
+        size_t chanSize = (size_t)samples * sizeof(T);
+        size_t size = hdrSize + (size_t)channels * chanSize + tailSize;
+        for (auto midiIt = midi.begin(); midiIt != midi.end(); midiIt++) {
+            size += sizeof(MidiHeader) + (size_t)(*midiIt).numBytes;
+        }
+        if (m_txBuf.size() < size) {
+            m_txBuf.resize(size);
+        }
+        char* p = m_txBuf.data();
+        memcpy(p, hdr, hdrSize);
+        p += hdrSize;
+        for (int chan = 0; chan < channels; ++chan) {
+            memcpy(p, buffer.getReadPointer(chan), chanSize);
+            p += chanSize;
+        }
+        MidiHeader midiHdr;
+        for (auto midiIt = midi.begin(); midiIt != midi.end(); midiIt++) {
+            midiHdr.size = (*midiIt).numBytes;
+            midiHdr.sampleNumber = (*midiIt).samplePosition;
+            memcpy(p, &midiHdr, sizeof(midiHdr));
+            p += sizeof(midiHdr);
+            memcpy(p, (*midiIt).data, (size_t)midiHdr.size);
+            p += midiHdr.size;
+        }
+        if (tailSize > 0) {
+            memcpy(p, tail, tailSize);
+        }
+        return send(socket, m_txBuf.data(), (int)size, e, &metric);
+    }
+
+    bool readBody(StreamingSocket* socket, size_t size, int timeoutMs, MessageHelper::Error* e, Meter& metric) {
+        if (m_rxBuf.size() < size) {
+            m_rxBuf.resize(size);
+        }
+        return read(socket, m_rxBuf.data(), (int)size, timeoutMs, e, &metric);
+    }
+
+    // Copy what readBody received (srcSamples per channel) into the target, dropping what does not fit.
+    template <typename T>
+    void copyAudio(AudioBuffer<T>& buffer, int channels, int samples, int srcSamples) {
+        for (int chan = 0; chan < channels; ++chan) {
+            memcpy(buffer.getWritePointer(chan), m_rxBuf.data() + (size_t)chan * (size_t)srcSamples * sizeof(T),
+                   (size_t)samples * sizeof(T));
+        }
+    }
 };
 
 /*
@@ -996,6 +1007,17 @@ class ServerError : public StringPayload {
     ServerError() : StringPayload(Type) {}
 };
 
+// Looked up once, getStatistic takes a global lock. Metrics::m_stats is never cleared, so the meters stay valid.
+inline const std::shared_ptr<Meter>& getNetBytesIn() {
+    static auto meter = Metrics::getStatistic<Meter>("NetBytesIn");
+    return meter;
+}
+
+inline const std::shared_ptr<Meter>& getNetBytesOut() {
+    static auto meter = Metrics::getStatistic<Meter>("NetBytesOut");
+    return meter;
+}
+
 template <typename T>
 class Message : public LogTagDelegate {
   public:
@@ -1004,8 +1026,8 @@ class Message : public LogTagDelegate {
     Message(const LogTag* tag = nullptr) : LogTagDelegate(tag) {
         traceScope();
         payload.setLogTagSource(tag);
-        m_bytesIn = Metrics::getStatistic<Meter>("NetBytesIn");
-        m_bytesOut = Metrics::getStatistic<Meter>("NetBytesOut");
+        m_bytesIn = getNetBytesIn();
+        m_bytesOut = getNetBytesOut();
     }
 
     struct Header {
@@ -1089,6 +1111,17 @@ class Message : public LogTagDelegate {
         if (static_cast<size_t>(hdr.size) > MAX_SIZE) {
             std::cerr << "max size of " << MAX_SIZE << " bytes exceeded (" << hdr.size << " bytes)" << std::endl;
             return false;
+        }
+        // small messages (mouse, parameters) go out with one write, big ones are not worth the copy
+        constexpr size_t MAX_COALESCE = 64 * 1024;
+        if (static_cast<size_t>(hdr.size) <= MAX_COALESCE) {
+            thread_local std::vector<char> buf;
+            buf.resize(sizeof(hdr) + static_cast<size_t>(hdr.size));
+            memcpy(buf.data(), &hdr, sizeof(hdr));
+            if (hdr.size > 0) {
+                memcpy(buf.data() + sizeof(hdr), payload.getData(), static_cast<size_t>(hdr.size));
+            }
+            return e47::send(socket, buf.data(), static_cast<int>(buf.size()), nullptr, m_bytesOut.get());
         }
         if (!e47::send(socket, reinterpret_cast<const char*>(&hdr), sizeof(hdr), nullptr, m_bytesOut.get())) {
             return false;

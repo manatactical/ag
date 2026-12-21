@@ -84,6 +84,8 @@ class ProcessorClient : public Thread, public LogTag {
     ChildProcess m_process;
     std::unique_ptr<StreamingSocket> m_sockCmdIn, m_sockCmdOut, m_sockAudio;
     std::mutex m_cmdMtx, m_audioMtx;
+    // reusable buffers inside, only used with m_audioMtx held
+    AudioMessage m_audioMsg{this};
     std::shared_ptr<Meter> m_bytesOutMeter, m_bytesInMeter;
     String m_error;
 

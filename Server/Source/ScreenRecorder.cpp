@@ -539,6 +539,11 @@ void ScreenRecorder::record() {
     auto durationScale = TimeStatistic::getDuration("screen-scale");
     auto durationEnc = TimeStatistic::getDuration("screen-enc");
     int initalFramesToSkip = 3;  // avoid flickering at switching between plugins when an editor is initailly painting
+    // Both encoders (WEBP, MJPEG) are intra-only and the client decodes each packet standalone, so unchanged frames
+    // can be dropped. The state is local: every start/resize/rect change runs record() anew and sends the first frame.
+    std::vector<uint8_t> prevFrame;
+    bool prevValid = false;
+    uint32 lastSentMs = 0;
     int retRDF;
     do {
         retRDF = av_read_frame(m_captureFmtCtx, m_capturePacket);
@@ -581,6 +586,29 @@ void ScreenRecorder::record() {
                                 continue;
                             }
                             frame = m_cropFrame;
+                        }
+
+                        if (initalFramesToSkip == 0) {
+                            // skip identical frames, but refresh at least every 2s so a client that missed one recovers
+                            auto now = Time::getMillisecondCounter();
+                            auto rowBytes = (size_t)frame->width * (size_t)m_pxSize;
+                            auto total = rowBytes * (size_t)frame->height;
+                            bool same = prevValid && prevFrame.size() == total && now - lastSentMs < 2000;
+                            prevFrame.resize(total);
+                            for (int y = 0; y < frame->height; y++) {
+                                auto* src = frame->data[0] + (ptrdiff_t)frame->linesize[0] * y;
+                                auto* dst = prevFrame.data() + rowBytes * (size_t)y;
+                                if (same && memcmp(dst, src, rowBytes) == 0) {
+                                    continue;
+                                }
+                                same = false;
+                                memcpy(dst, src, rowBytes);
+                            }
+                            prevValid = true;
+                            if (same) {
+                                continue;
+                            }
+                            lastSentMs = now;
                         }
 
                         // convert pixel format

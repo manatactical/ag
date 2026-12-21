@@ -79,6 +79,8 @@ class PluginEditor : public AudioProcessorEditor,
     std::set<TextButton*> m_hilightedToolsButtons;
 
     void createPluginButtons();
+    // marks a failed slot (red, "! " prefix, error as tooltip) and reverts the mark once it is ok again
+    void setPluginButtonStatus(PluginButton* b, bool ok, const String& err, bool bypassed);
     PluginButton* addPluginButton(const String& id, const String& name);
     std::vector<PluginButton*> getPluginButtons(const String& id);
     int getPluginIndex(const String& name);

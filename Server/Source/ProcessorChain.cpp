@@ -303,7 +303,8 @@ void ProcessorChain::updateNoLock() {
     for (auto& proc : m_processors) {
         if (nullptr != proc) {
             latency += proc->getLatencySamples();
-            if (!proc->supportsDoublePrecisionProcessing()) {
+            // a slot that failed to load must not take double precision away from the rest of the chain
+            if (!proc->supportsDoublePrecisionProcessing() && proc->isLoaded()) {
                 supportsDouble = false;
             }
             m_extraChannels = jmax(m_extraChannels, proc->getExtraInChannels(), proc->getExtraOutChannels());

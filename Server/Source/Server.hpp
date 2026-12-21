@@ -40,6 +40,8 @@ class Server : public Thread, public LogTag {
     int getId(bool ignoreOpts = false) const;
     void setId(int i) { m_id = i; }
     void setHost(const String& h) { m_host = h; }
+    const String& getBindAddress() const { return m_bindAddress; }
+    void setBindAddress(const String& a) { m_bindAddress = a.trim(); }
     const String& getName() const { return m_name; }
     void setName(const String& name);
     Uuid getUuid() const { return m_uuid; }
@@ -80,6 +82,10 @@ class Server : public Thread, public LogTag {
     void setScreenMouseOffsetY(int i) { m_screenMouseOffsetY = i; }
     bool getPluginWindowsOnTop() const { return m_pluginWindowsOnTop; }
     void setPluginWindowsOnTop(bool b) { m_pluginWindowsOnTop = b; }
+    int getPluginWindowX() const { return m_pluginWindowX; }
+    void setPluginWindowX(int i) { m_pluginWindowX = jmax(0, i); }
+    int getPluginWindowY() const { return m_pluginWindowY; }
+    void setPluginWindowY(int i) { m_pluginWindowY = jmax(0, i); }
     bool getScanForPlugins() const { return m_scanForPlugins; }
     void setScanForPlugins(bool b) { m_scanForPlugins = b; }
     SandboxMode getSandboxMode() const { return m_sandboxMode; }
@@ -90,7 +96,7 @@ class Server : public Thread, public LogTag {
 
     MainSettings getMainSettings()
     {
-        return { m_name, m_id, m_sandboxMode };
+        return { m_name, m_id, m_sandboxMode, m_bindAddress };
     }
 
     FormatSettings getFormatSettings()
@@ -103,7 +109,7 @@ class Server : public Thread, public LogTag {
     {
         return { m_screenCapturingOff, m_screenLocalMode, m_screenCapturingFFmpeg, m_screenDiffDetection,
                  m_pluginWindowsOnTop, m_screenCapturingFFmpegQuality, m_screenMouseOffsetX, m_screenMouseOffsetY,
-                 m_screenJpgQuality };
+                 m_screenJpgQuality, m_pluginWindowX, m_pluginWindowY };
     }
 
     const KnownPluginList& getPluginList() const { return m_pluginList; }
@@ -163,6 +169,7 @@ class Server : public Thread, public LogTag {
     json m_opts;
 
     String m_host;
+    String m_bindAddress;
     int m_port = Defaults::SERVER_PORT;
     int m_id = 0;
     String m_name;
@@ -199,6 +206,8 @@ class Server : public Thread, public LogTag {
 #else
     bool m_pluginWindowsOnTop = false;
 #endif
+    int m_pluginWindowX = 0;
+    int m_pluginWindowY = 0;
     ScreenRecorder::EncoderMode m_screenCapturingFFmpegEncMode = ScreenRecorder::WEBP;
     ScreenRecorder::EncoderQuality m_screenCapturingFFmpegQuality = ScreenRecorder::ENC_QUALITY_MEDIUM;
     StringArray m_vst3Folders;
@@ -269,6 +278,9 @@ class Server : public Thread, public LogTag {
     void loadKnownPluginList();
     bool parsePluginLayouts(const String& id = {});
 
+    // returns PID and name of the processes that hold the server port
+    std::vector<std::pair<int, String>> findPortHolders();
+    String getBindHost() const;
     void checkPort();
     void runServer();
     void runSandboxChain();

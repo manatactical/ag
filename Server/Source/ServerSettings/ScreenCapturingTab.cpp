@@ -191,6 +191,21 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_screenMouseOffsetXY.setText(String(captureSettings.offsetX) + "x" + String(captureSettings.offsetY));
     m_screenMouseOffsetXY.setInputFilter(new TextEditor::LengthAndCharacterRestriction(11, "0123456789x-,"), true);
     addAndMakeVisible(m_screenMouseOffsetXY);
+
+    row++;
+
+    tooltip << "Moves plugin windows away from the top left corner of the screen, so that popups that open to the "
+               "left of or above the window stay visible. Not used in Local Mode.";
+    m_pluginWindowOffsetXYLbl.setText("Plugin Window Offset (XxY):", NotificationType::dontSendNotification);
+    m_pluginWindowOffsetXYLbl.setBounds(getLabelBounds(row));
+    m_pluginWindowOffsetXYLbl.setTooltip(tooltip);
+    addAndMakeVisible(m_pluginWindowOffsetXYLbl);
+
+    m_pluginWindowOffsetXY.setBounds(getWideFieldBounds(row));
+    m_pluginWindowOffsetXY.setText(String(captureSettings.windowX) + "x" + String(captureSettings.windowY));
+    m_pluginWindowOffsetXY.setInputFilter(new TextEditor::LengthAndCharacterRestriction(11, "0123456789x"), true);
+    m_pluginWindowOffsetXY.setTooltip(tooltip);
+    addAndMakeVisible(m_pluginWindowOffsetXY);
 }
 
 void ScreenCapturingTab::paint(Graphics& g) {

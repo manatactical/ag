@@ -265,7 +265,7 @@ void PluginEditor::resized() {
         m_toolsButtonA.setVisible(true);
         m_toolsButtonB.setVisible(true);
 
-        auto loadedPlug = m_processor.getLoadedPlugin(active);
+        const auto& loadedPlug = m_processor.getLoadedPlugin(active);
         if (loadedPlug.layout == "Multi-Mono") {
             m_toolsButtonOnOff.setVisible(true);
             m_toolsButtonChannel.setVisible(true);
@@ -347,8 +347,7 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
             if (success) {
                 editPlugin((int)m_pluginButtons.size() - 1);
             } else {
-                b->setEnabled(false);
-                b->setTooltip(err);
+                setPluginButtonStatus(b, false, err, false);
             }
 #if JucePlugin_IsSynth
             m_newPluginButton.setEnabled(false);
@@ -366,6 +365,8 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
     } else {
         int idx = getPluginIndex(button->getName());
         int active = m_processor.getActivePlugin();
+        // a failed slot has no plugin on the server, it can only be moved or deleted
+        bool failed = !m_processor.getLoadedPlugin(idx).ok;
         auto editFn = [this, idx] { editPlugin(idx); };
         auto bypassFn = [this, idx, button] {
             traceScope();
@@ -442,6 +443,9 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
         if (modifiers.isLeftButtonDown()) {
             switch (area) {
                 case PluginButton::MAIN: {
+                    if (failed) {
+                        break;
+                    }
                     if (idx != active) {
                         editFn();
                     } else if (!m_processor.isEditAlways()) {
@@ -455,6 +459,9 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                     break;
                 }
                 case PluginButton::BYPASS:
+                    if (failed) {
+                        break;
+                    }
                     if (m_processor.isBypassed(idx)) {
                         unBypassFn();
                     } else {
@@ -473,7 +480,7 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                 default:
                     break;
             }
-        } else {
+        } else if (!failed) {
             auto& loadedPlug = m_processor.getLoadedPlugin(idx);
             auto& params = loadedPlug.getActiveParams();
             int channel = loadedPlug.activeChannel;
@@ -594,18 +601,29 @@ void PluginEditor::createPluginButtons() {
         auto& plug = m_processor.getLoadedPlugin(idx);
         if (plug.id.isNotEmpty()) {
             auto* b = addPluginButton(plug.id, plug.name);
-            if (!plug.ok) {
-                b->setEnabled(false);
-                b->setTooltip(plug.error);
-            }
             if (plug.bypassed) {
                 b->setButtonText("( " + m_processor.getLoadedPlugin(idx).name + " )");
                 b->setColour(PluginButton::textColourOffId, Colours::grey);
             }
+            setPluginButtonStatus(b, plug.ok, plug.error, plug.bypassed);
 #if JucePlugin_IsSynth
             m_newPluginButton.setEnabled(false);
 #endif
         }
+    }
+}
+
+void PluginEditor::setPluginButtonStatus(PluginButton* b, bool ok, const String& err, bool bypassed) {
+    b->setTooltip(err);
+    auto text = b->getButtonText();
+    if (!ok) {
+        if (!text.startsWith("! ")) {
+            b->setButtonText("! " + text);
+        }
+        b->setColour(PluginButton::textColourOffId, Colours::red);
+    } else if (text.startsWith("! ")) {
+        b->setButtonText(text.substring(2));
+        b->setColour(PluginButton::textColourOffId, bypassed ? Colours::grey : Colours::white);
     }
 }
 
@@ -679,8 +697,7 @@ void PluginEditor::setConnected(bool connected) {
         for (size_t i = 0; i < m_pluginButtons.size(); i++) {
             auto& plug = m_processor.getLoadedPlugin((int)i);
             auto* b = m_pluginButtons[i].get();
-            b->setEnabled(plug.ok);
-            b->setTooltip(plug.error);
+            setPluginButtonStatus(b, plug.ok, plug.error, plug.bypassed);
         }
         auto active = m_processor.getActivePlugin();
         if (active > -1) {
@@ -740,6 +757,72 @@ void PluginEditor::mouseUp(const MouseEvent& event) {
     } else if (event.eventComponent == &m_settingsIcon) {
         showSettingsMenu();
     }
+}
+
+// Checks the servers on a background thread (a connect can take up to the timeout each) and reports on the message
+// thread. Only copies are used, as the editor might be gone by then.
+static void testServerConnections(Array<ServerInfo> mdns, StringArray manual) {
+    struct Entry {
+        ServerInfo info;
+        bool seen;
+    };
+    std::vector<Entry> entries;
+    for (auto& s : mdns) {
+        entries.push_back({s, true});
+    }
+    for (auto& s : manual) {
+        bool listed = false;
+        for (auto& s2 : mdns) {
+            if (s == s2.getNameAndID() || s == s2.getHostAndID()) {
+                listed = true;
+                break;
+            }
+        }
+        if (!listed) {
+            entries.push_back({ServerInfo(s), false});
+        }
+    }
+
+    std::thread([entries] {
+        String report;
+        for (auto& e : entries) {
+            auto& srv = e.info;
+            // same port and local socket logic as Client::init
+            int port = Defaults::SERVER_PORT + srv.getID();
+            bool reachable = false;
+            String via = "TCP port " + String(port);
+            if (srv.getLocalMode() && Defaults::unixDomainSocketsSupported()) {
+                StreamingSocket sock;
+                if (sock.connect(Defaults::getSocketPath(Defaults::SERVER_SOCK, {{"id", String(srv.getID())}}), 1000)) {
+                    reachable = true;
+                    via = "local socket";
+                }
+            }
+            if (!reachable) {
+                // closed right away, the server drops a connection without a handshake silently
+                StreamingSocket sock;
+                reachable = sock.connect(srv.getHost(), port, 1000);
+            }
+            report << srv.getNameAndID() << " (" << srv.getHost() << ":" << port << "): mDNS "
+                   << (e.seen ? "seen" : "not seen") << ", " << via << (reachable ? " reachable" : " not reachable")
+                   << newLine;
+            if (!reachable || !e.seen) {
+                if (e.seen) {
+                    report << "    -> a firewall blocks the port or the server ID differs" << newLine;
+                } else if (reachable) {
+                    report << "    -> mDNS discovery is blocked, add the server by IP" << newLine;
+                } else {
+                    report << "    -> the server is not running or is not reachable from this network" << newLine;
+                }
+            }
+        }
+        if (report.isEmpty()) {
+            report = "No servers known.";
+        }
+        MessageManager::callAsync([report] {
+            AlertWindow::showMessageBoxAsync(AlertWindow::InfoIcon, "Test Connections", report, "OK");
+        });
+    }).detach();
 }
 
 void PluginEditor::showServerMenu() {
@@ -954,6 +1037,11 @@ void PluginEditor::showServerMenu() {
         w->runModalLoop();
     });
 
+    subm.addItem("Test Connections...", [this] {
+        traceScope();
+        testServerConnections(m_processor.getServersMDNS(), m_processor.getServers());
+    });
+
     m.addSubMenu("Servers", subm);
     subm.clear();
 
@@ -988,21 +1076,23 @@ void PluginEditor::showSettingsMenu() {
         if (!d.exists()) {
             d.createDirectory();
         }
-        WildcardFileFilter filter("*.preset", String(), "Presets");
-        FileBrowserComponent fb(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles, d, &filter,
-                                nullptr);
-        FileChooserDialogBox fcdialog("Create New Preset", "Enter the name for the new preset.", fb, true,
-                                      Colour(Defaults::BG_COLOR));
-        fcdialog.setAlwaysOnTop(true);
-        if (fcdialog.show(300, 400)) {
-            auto file = fb.getSelectedFile(0);
+        // start where the last preset was saved, the presets dir otherwise
+        auto start = m_processor.getLastPresetSaveDir();
+        if (!start.isDirectory()) {
+            start = d;
+        }
+        FileChooser fc("Create New Preset", start, "*.preset");
+        if (fc.browseForFileToSave(true)) {
+            auto file = fc.getResult();
             if (file.getFileExtension() != ".preset") {
                 file = file.withFileExtension(".preset");
             }
+            // the native dialog already asked to overwrite
             if (file.existsAsFile()) {
                 file.deleteFile();
             }
             m_processor.storePreset(file);
+            m_processor.setLastPresetSaveDir(file.getParentDirectory());
         }
     });
     subm.addItem("Choose Preset Directory...", [this] {
@@ -1322,6 +1412,13 @@ void PluginEditor::showSettingsMenu() {
         m_processor.setKeepEditorOpen(!m_processor.getKeepEditorOpen());
         m_processor.saveConfig();
     });
+#if JucePlugin_IsSynth
+    subm.addItem("Activate All Output Channels by Default", true, m_processor.getAllOutputsActive(), [this] {
+        traceScope();
+        m_processor.setAllOutputsActive(!m_processor.getAllOutputsActive());
+        m_processor.saveConfig();
+    });
+#endif
     subm.addItem("Show Sidechain-Disabled Info", true, m_processor.getShowSidechainDisabledInfo(), [this] {
         traceScope();
         m_processor.setShowSidechainDisabledInfo(!m_processor.getShowSidechainDisabledInfo());
@@ -1443,7 +1540,8 @@ void PluginEditor::editPlugin(int idx, int channel) {
     if (idx == -1) {
         idx = active;
     }
-    if (idx < 0 || (size_t)idx >= m_pluginButtons.size() || m_processor.isBypassed(idx)) {
+    if (idx < 0 || (size_t)idx >= m_pluginButtons.size() || m_processor.isBypassed(idx) ||
+        !m_processor.getLoadedPlugin(idx).ok) {
         return;
     }
 
@@ -1486,8 +1584,14 @@ void PluginEditor::editPlugin(int idx, int channel) {
                         traceScope();
                         auto p = dynamic_cast<PluginEditor*>(p_processor->getActiveEditor());
                         if (this == p && m_wantsScreenUpdates) {  // make sure the editor hasn't been closed
+                            // relayout only when the screen size changed (or on the first frame)
+                            bool relayout = m_pluginScreenEmpty || m_pluginScreen.getWidth() != width ||
+                                            m_pluginScreen.getHeight() != height;
+                            // copy is required: the decoder mutates its image in place on the next frame
                             setPluginScreen(img->createCopy(), width, height);
-                            resized();
+                            if (relayout) {
+                                resized();
+                            }
                         }
                     });
                 } else {
@@ -1604,8 +1708,7 @@ void PluginEditor::updateParamValue(int paramIdx) {
 void PluginEditor::updatePluginStatus(int idx, bool ok, const String& err) {
     if (idx > -1 && (size_t)idx < m_pluginButtons.size()) {
         auto* b = m_pluginButtons[(size_t)idx].get();
-        b->setEnabled(ok);
-        b->setTooltip(err);
+        setPluginButtonStatus(b, ok, err, m_processor.isBypassed(idx));
         if (idx == m_processor.getActivePlugin()) {
             resetPluginScreen();
         }

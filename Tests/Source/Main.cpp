@@ -19,6 +19,9 @@
 
 #ifdef AG_UNIT_TEST_PLUGIN_FX
 #include "Plugin/AudioStreamerTest.hpp"
+#include "Plugin/ReusablePrefixTest.hpp"
+#include "Plugin/AudioMessageTest.hpp"
+#include "Plugin/AudioMidiBufferTest.hpp"
 #endif
 
 namespace e47 {

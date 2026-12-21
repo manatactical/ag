@@ -384,12 +384,14 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
                 m_client = client;
             }
 
+            // also needed for a failed slot, the window accessors index it unconditionally
+            m_windows.resize(1);
+
             if (client->init()) {
                 loaded = client->load(settings, layout, monoChannels, err);
                 if (loaded) {
                     client->startThread();
                     loadedCount++;
-                    m_windows.resize(1);
                     m_name = client->getName();
                     m_traceName = "chain_process: " + m_name;
                 }
@@ -398,6 +400,16 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
                 if (client->getError().isNotEmpty()) {
                     err << ": " << client->getError();
                 }
+            }
+
+            if (!loaded) {
+                // A failed slot stays in the chain, but must not talk to a dead sandbox: drop the client, so audio
+                // passes through and all per-slot commands become no-ops.
+                {
+                    std::lock_guard<std::mutex> lock(m_pluginMtx);
+                    m_client.reset();
+                }
+                client->shutdown();
             }
         } else {
             err = "Plugin with ID " + m_id + " not found";

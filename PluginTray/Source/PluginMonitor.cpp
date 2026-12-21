@@ -66,7 +66,16 @@ PluginMonitorWindow::~PluginMonitorWindow() {
     WindowPositions::set(pt, {});
 }
 
+void PluginMonitorWindow::mouseDrag(const MouseEvent& event) {
+    m_dragger.dragComponent(this, event, nullptr);
+    m_mon->windowMoved = true;
+    m_mon->windowPos = getPosition();
+}
+
 void PluginMonitorWindow::mouseUp(const MouseEvent& event) {
+    if (event.mouseWasDraggedSinceMouseDown()) {
+        return;  // the click ended a drag, don't close
+    }
     if (event.mods.isLeftButtonDown()) {
         setVisible(false);
         m_mon->hideWindow();
@@ -319,6 +328,11 @@ void PluginMonitorWindow::updatePosition() {
 
     if (!upperBounds.isEmpty()) {
         y = upperBounds.getBottom() + 20;
+    }
+
+    if (m_mon->windowMoved) {
+        x = m_mon->windowPos.x;
+        y = m_mon->windowPos.y;
     }
 
     int totalHeight = jmin(m_totalHeight, 600);

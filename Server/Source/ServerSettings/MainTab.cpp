@@ -50,6 +50,21 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_sandboxMode.setSelectedItemIndex(mainSettings.mode);
     m_sandboxMode.setTooltip(tooltip);
     addAndMakeVisible(m_sandboxMode);
+
+    row++;
+
+    tooltip.clear();
+    tooltip << "The IP address the server listens on. Leave empty to listen on all network interfaces. An invalid "
+               "address is ignored.";
+    m_bindAddressLabel.setText("Bind Address:", NotificationType::dontSendNotification);
+    m_bindAddressLabel.setBounds(getLabelBounds(row));
+    m_bindAddressLabel.setTooltip(tooltip);
+    addAndMakeVisible(m_bindAddressLabel);
+
+    m_bindAddressText.setText(mainSettings.bindAddress);
+    m_bindAddressText.setBounds(getWideFieldBounds(row));
+    m_bindAddressText.setTooltip(tooltip);
+    addAndMakeVisible(m_bindAddressText);
 }
 
 void MainTab::paint(Graphics& g) {

@@ -666,8 +666,6 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     }
 
     MessageHelper::Error e;
-    AudioMessage msg(this);
-
     TimeTrace::addTracePoint("pc_prep_buffer");
 
     m_channelMapper.map(&buffer, sendBuffer);
@@ -675,6 +673,7 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 
     {
         std::lock_guard<std::mutex> lock(m_audioMtx);
+        auto& msg = m_audioMsg;
 
         if (nullptr != m_sockAudio) {
             TimeTrace::addTracePoint("pc_lock");

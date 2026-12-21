@@ -28,6 +28,8 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
         g.fillAll(getLookAndFeel().findColour(ResizableWindow::backgroundColourId));  // clear the background
     }
 
+    void mouseDown(const MouseEvent& event) override { m_dragger.startDraggingComponent(this, event); }
+    void mouseDrag(const MouseEvent& event) override;
     void mouseUp(const MouseEvent& event) override;
 
     void update();
@@ -86,6 +88,7 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
 
     PluginMonitor* m_mon;
     App* m_app;
+    ComponentDragger m_dragger;
     PluginMonitorComponent m_main;
     Viewport m_viewPort;
     ImageComponent m_logo;
@@ -126,6 +129,9 @@ class PluginMonitor : public LogTag, public Timer {
     bool windowAutoShow = true;
     bool windowAlwaysShow = false;
     bool windowActive = false;
+    // where the user dragged the window to, kept while the tray app runs
+    bool windowMoved = false;
+    juce::Point<int> windowPos;
 
     PluginMonitor(App* app) : LogTag("monitor"), m_app(app) { startTimer(100); }
     ~PluginMonitor() override {}

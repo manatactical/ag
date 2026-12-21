@@ -21,10 +21,11 @@ class MainTab : public juce::Component {
     String getNameText() { return m_nameText.getText(); }
     String getIdText() { return m_idTextLabel.getText(); }
     int getSandboxSelectedIndex() { return m_sandboxMode.getSelectedItemIndex(); }
+    String getBindAddressText() { return m_bindAddressText.getText(); }
 
   private:
-    Label m_nameLabel, m_idLabel, m_sandboxLabel, m_idTextLabel;
-    TextEditor m_nameText;
+    Label m_nameLabel, m_idLabel, m_sandboxLabel, m_idTextLabel, m_bindAddressLabel;
+    TextEditor m_nameText, m_bindAddressText;
     ComboBox m_sandboxMode;
 };
 

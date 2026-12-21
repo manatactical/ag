@@ -8,15 +8,21 @@
 #ifndef AudioStreamer_hpp
 #define AudioStreamer_hpp
 
+#include <cstring>
 #include <memory>
+#include <vector>
 
 #include "Client.hpp"
 #include "Metrics.hpp"
 
 namespace e47 {
 
+class AudioMidiBufferTest;
+
 template <typename T>
 class AudioStreamer : public Thread, public LogTagDelegate {
+    friend class AudioMidiBufferTest;
+
   public:
     AudioStreamer(Client* clnt, StreamingSocket* sock)
         : Thread("AudioStreamer"),
@@ -42,6 +48,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             m_readQ.push(std::move(buf));
         }
         m_readBuffer.audio.clear();
+        m_pool.reserve(m_queueSize + 2);
 
         m_bytesOutMeter = Metrics::getStatistic<Meter>("NetBytesOut");
         m_bytesInMeter = Metrics::getStatistic<Meter>("NetBytesIn");
@@ -83,13 +90,13 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                     if (!buf.skip) {
                         m_durationLocal.reset();
                         m_durationGlobal.reset();
-                        if (!sendInternal(buf)) {
+                        if (!sendInternal(m_ioSendMsg, buf)) {
                             logln("error: " << getInstanceString() << ": send failed");
                             setError();
                             return;
                         }
                         MessageHelper::Error err;
-                        if (!readInternal(buf, &err)) {
+                        if (!readInternal(m_ioReadMsg, buf, &err)) {
                             logln("error: " << getInstanceString() << ": read failed: " << err.toString());
                             setError();
                             return;
@@ -108,7 +115,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                         m_durationGlobal.update();
                     } else {
                         // add silence
-                        buf.audio.setSize(buf.channelsRequested, buf.samplesRequested);
+                        setSizeReuse(buf.audio, buf.channelsRequested, buf.samplesRequested);
                         buf.audio.clear();
                         buf.workingSamples = buf.samplesRequested;
                     }
@@ -122,7 +129,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 if (waitRead()) {
                     m_ioThreadBusy = true;
                     MessageHelper::Error err;
-                    if (!readInternal(m_readBuffer, &err)) {
+                    if (!readInternal(m_ioReadMsg, m_readBuffer, &err)) {
                         logln("error: " << getInstanceString() << ": read failed: " << err.toString());
                         if (err.code != MessageHelper::E_TIMEOUT) {
                             setError();
@@ -189,7 +196,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                     samples = m_client->getSamplesPerBlock();
                 }
 
-                AudioMidiBuffer buf;
+                auto buf = takeBuffer();
                 buf.posInfo = m_writeBuffer.posInfo;
                 buf.copyFromAndConsume(m_writeBuffer, samples);
 
@@ -221,7 +228,8 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 return false;
             }
 
-            AudioMidiBuffer buf;
+            auto& buf = m_directBuffer;
+            buf.reset();
             buf.posInfo = posInfo;
 
             if (m_client->isFx()) {
@@ -237,7 +245,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             m_durationLocal.reset();
             m_durationGlobal.reset();
 
-            if (!sendInternal(buf)) {
+            if (!sendInternal(m_sendMsg, buf)) {
                 logln("error: " << getInstanceString() << ": send failed");
                 setError();
                 buffer.clear();
@@ -292,6 +300,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                                                       << buf.audio.getNumSamples() << ", skip=" << (int)buf.skip);
 
                     m_readBuffer.copyFrom(buf);
+                    recycleBuffer(std::move(buf));
 
                     TimeTrace::addTracePoint("as_copy_to_rbuf");
                 } else {
@@ -326,7 +335,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         } else {
             m_readBuffer.channelsRequested = buffer.getNumChannels();
             m_readBuffer.samplesRequested = buffer.getNumSamples();
-            m_readBuffer.audio.setSize(buffer.getNumChannels(), buffer.getNumSamples());
+            setSizeReuse(m_readBuffer.audio, buffer.getNumChannels(), buffer.getNumSamples());
             m_readBuffer.midi.clear();
 
             if (m_client->LIVE_MODE) {
@@ -348,7 +357,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 }
             } else {
                 MessageHelper::Error err;
-                if (!readInternal(m_readBuffer, &err)) {
+                if (!readInternal(m_readMsg, m_readBuffer, &err)) {
                     logln("error: " << getInstanceString() << ": read failed: " << err.toString());
                     setError();
                     return;
@@ -376,7 +385,31 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         bool needsPositionUpdate = true;
         bool skip = false;
 
-        LogTag tag = LogTag("audiomidibuffer");
+        // shared, a tag per buffer would cost a String per temporary
+        static inline LogTag tag = LogTag("audiomidibuffer");
+        // reused by shiftAndResize
+        MidiBuffer midiTmp;
+
+        // Back to empty while keeping the allocations, for buffers that go round again
+        void reset() {
+            channelsRequested = -1;
+            samplesRequested = -1;
+            workingSamples = 0;
+            midi.clear();
+            needsPositionUpdate = true;
+            skip = false;
+            // 0 channels like a new buffer: a midi only message must not announce channels
+            setSizeReuse(audio, 0, 0);
+        }
+
+        // Without content to keep the existing allocation is reused, setSize would copy into a new one
+        void growAudio(int numChannels, int numSamples) {
+            if (workingSamples > 0) {
+                audio.setSize(numChannels, numSamples, true, true);
+            } else {
+                setSizeReuse(audio, numChannels, numSamples);
+            }
+        }
 
         void copyFrom(const AudioMidiBuffer& src, int numChannels = -1, int numSamples = -1) {
             copyFrom(src.audio, src.midi, numChannels, numSamples);
@@ -404,7 +437,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
             if (numChannels > 0 && numSamples > 0 && srcBuffer.getNumChannels() > 0 && srcBuffer.getNumSamples() > 0) {
                 if ((audio.getNumSamples() - workingSamples) < numSamples || audio.getNumChannels() < numChannels) {
-                    audio.setSize(numChannels, workingSamples + numSamples, true, true);
+                    growAudio(numChannels, workingSamples + numSamples);
                 }
                 for (int chan = 0; chan < numChannels; chan++) {
                     audio.copyFrom(chan, workingSamples, srcBuffer, chan, 0, numSamples);
@@ -439,12 +472,13 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
             if (srcBuffer.getNumChannels() > 0 && srcBuffer.getNumSamples() > 0) {
                 if (numSamples == srcBuffer.getNumSamples()) {
-                    traceln("  moving audio buffer");
-                    audio = std::move(srcBuffer);
+                    traceln("  swapping audio buffer");
+                    // swap so that the source keeps an allocation for its next fill
+                    std::swap(audio, srcBuffer);
                 } else {
                     if ((audio.getNumSamples() - workingSamples) < numSamples ||
                         audio.getNumChannels() < srcBuffer.getNumChannels()) {
-                        audio.setSize(srcBuffer.getNumChannels(), workingSamples + numSamples, true, true);
+                        growAudio(srcBuffer.getNumChannels(), workingSamples + numSamples);
                     }
                     for (int chan = 0; chan < srcBuffer.getNumChannels(); chan++) {
                         traceln("  copying channel " << chan);
@@ -505,23 +539,23 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
         void shiftAndResize(int samples) {
             if (workingSamples > 0) {
-                if (audio.getNumSamples() >= workingSamples) {
+                if (audio.getNumSamples() >= samples + workingSamples) {
                     for (int chan = 0; chan < audio.getNumChannels(); chan++) {
-                        for (int s = 0; s < workingSamples; s++) {
-                            audio.setSample(chan, s, audio.getSample(chan, samples + s));
-                        }
+                        auto* data = audio.getWritePointer(chan);
+                        std::memmove(data, data + samples, (size_t)workingSamples * sizeof(T));
                     }
                 }
                 if (midi.getNumEvents() > 0) {
-                    MidiBuffer midiCpy;
-                    midiCpy.addEvents(midi, 0, -1, -samples);
-                    midi.clear();
-                    midi.addEvents(midiCpy, 0, -1, 0);
+                    midiTmp.clear();
+                    // events before the shift point are dropped
+                    midiTmp.addEvents(midi, samples, -1, -samples);
+                    midi.swapWith(midiTmp);
                 }
             } else {
                 midi.clear();
             }
-            audio.setSize(audio.getNumChannels(), workingSamples, true);
+            // shrinking never reallocates
+            setSizeReuse(audio, audio.getNumChannels(), workingSamples, workingSamples > 0);
         }
     };
 
@@ -542,6 +576,15 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     WaitableEvent m_ioDataReady;
 
     AudioMidiBuffer m_readBuffer, m_writeBuffer;
+
+    // Thread ownership. Audio thread (send/read): m_writeBuffer, m_readBuffer (queued), m_pool, m_directBuffer, pushes
+    // m_writeQ, pops m_readQ, uses m_sendMsg/m_readMsg for direct (non queued) io. Send thread (run): pops m_writeQ,
+    // pushes m_readQ, in non queued mode reads into m_readBuffer; uses m_ioSendMsg/m_ioReadMsg.
+    // run() has its own pair, it can overlap briefly with direct calls from the audio thread
+    AudioMessage m_sendMsg{m_client}, m_readMsg{m_client};
+    AudioMessage m_ioSendMsg{m_client}, m_ioReadMsg{m_client};
+    std::vector<AudioMidiBuffer> m_pool;
+    AudioMidiBuffer m_directBuffer;
 
     std::atomic_bool m_error{false};
 
@@ -622,19 +665,42 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         return true;
     }
 
-    bool sendInternal(AudioMidiBuffer& buffer) {
+    // A moved AudioBuffer keeps its channel list in a 32 entry inline array. setSize with avoidReallocating does not
+    // re-point it, so only use it when the list cannot overflow that array.
+    // shortcut: buffers with 32+ channels reallocate per block again after a move, keep the channel count in pooled
+    // buffers to avoid it
+    static void setSizeReuse(AudioBuffer<T>& b, int channels, int samples, bool keepContent = false) {
+        b.setSize(channels, samples, keepContent, false, channels < 32 || b.getNumChannels() >= 32);
+    }
+
+    AudioMidiBuffer takeBuffer() {
+        if (m_pool.empty()) {
+            return {};
+        }
+        auto buf = std::move(m_pool.back());
+        m_pool.pop_back();
+        buf.reset();
+        return buf;
+    }
+
+    // Keeps the allocations of a consumed buffer for the next send, the pool is full when it holds all buffers in flight
+    void recycleBuffer(AudioMidiBuffer&& buf) {
+        if (m_pool.size() < m_pool.capacity()) {
+            m_pool.push_back(std::move(buf));
+        }
+    }
+
+    bool sendInternal(AudioMessage& msg, AudioMidiBuffer& buffer) {
         traceScope();
-        AudioMessage msg(m_client);
         return msg.sendToServer(m_socket.get(), buffer.audio, buffer.midi, buffer.posInfo, buffer.channelsRequested,
                                 buffer.samplesRequested, nullptr, *m_bytesOutMeter);
     }
 
-    bool readInternal(AudioMidiBuffer& buffer, MessageHelper::Error* e) {
+    bool readInternal(AudioMessage& msg, AudioMidiBuffer& buffer, MessageHelper::Error* e) {
         traceScope();
-        AudioMessage msg(m_client);
         if (buffer.audio.getNumChannels() < buffer.channelsRequested ||
             buffer.audio.getNumSamples() < buffer.samplesRequested) {
-            buffer.audio.setSize(buffer.channelsRequested, buffer.samplesRequested);
+            setSizeReuse(buffer.audio, buffer.channelsRequested, buffer.samplesRequested);
         }
         bool success = msg.readFromServer(m_socket.get(), buffer.audio, buffer.midi, e, *m_bytesInMeter);
         if (success) {

@@ -63,7 +63,7 @@ class ScreenWorker : public Thread, public LogTagDelegate {
     int m_height, m_heightPadded;
     double m_scale;
     bool m_updated = false;
-    uint16 m_imgCounter = 0;
+    uint32 m_lastAreaCheckMs = 0;
     std::mutex m_currentImageLock;
     std::condition_variable m_currentImageCv;
 

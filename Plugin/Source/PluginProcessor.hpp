@@ -136,7 +136,9 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
             LAYOUT,
             MONO_CHANNELS,
             ACTIVE_CHANNEL,
-            PARAMSLIST
+            PARAMSLIST,
+            SC_AREA,
+            SC_FULLSCREEN
         };
         enum Indexes_v1 : uint8 { BYPASSED_V1 = 3 };
 
@@ -150,6 +152,11 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         Client::ParameterByChannelList params;
         bool bypassed = false;
         String id;
+
+        // extra screen capturing area as the server holds it for this slot, re-applied once after the slot is loaded
+        int scArea = 0;
+        bool scFullscreen = false;
+        bool scApplied = false;
 
         bool hasEditor = true;
         bool ok = false;
@@ -184,7 +191,9 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
                     layout.toStdString(),
                     monoChannels.toInt(),
                     activeChannel,
-                    jparams};
+                    jparams,
+                    scArea,
+                    scFullscreen};
         }
 
         LoadedPlugin() {}
@@ -229,6 +238,11 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
                             params[ch].push_back(Client::Parameter::fromJson(p));
                         }
                     }
+                    // optional, not present in older states
+                    if (j.size() > SC_FULLSCREEN) {
+                        scArea = jmax(0, j[SC_AREA].get<int>());
+                        scFullscreen = j[SC_FULLSCREEN].get<bool>();
+                    }
                 }
             } catch (const json::exception& e) {
                 setLogTagStatic("loadedplugin");
@@ -257,6 +271,16 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         const Client::ParameterList& getActiveParams() const { return params[(size_t)activeChannel]; }
         Client::ParameterList& getActiveParams() { return params[(size_t)activeChannel]; }
     };
+
+    // Number of leading slots of the loaded chain that can stay on the server when switching to the chain 'next'
+    static size_t getReusablePrefix(const std::vector<LoadedPlugin>& cur, const std::vector<LoadedPlugin>& next) {
+        size_t n = 0;
+        while (n < cur.size() && n < next.size() && cur[n].ok && cur[n].id == next[n].id &&
+               cur[n].layout == next[n].layout && cur[n].monoChannels.toInt() == next[n].monoChannels.toInt()) {
+            n++;
+        }
+        return n;
+    }
 
     // Called by the client to trigger resyncing the remote plugin settings
     void sync();
@@ -387,6 +411,10 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     void setDisableRecents(bool b) { m_disableRecents = b; }
     bool getKeepEditorOpen() const { return m_keepEditorOpen; }
     void setKeepEditorOpen(bool b) { m_keepEditorOpen = b; }
+    File getLastPresetSaveDir() const { return m_lastPresetSaveDir; }
+    void setLastPresetSaveDir(const File& d) { m_lastPresetSaveDir = d; }
+    bool getAllOutputsActive() const { return m_allOutputsActive; }
+    void setAllOutputsActive(bool b) { m_allOutputsActive = b; }
     bool getBypassWhenNotConnected() const { return m_bypassWhenNotConnected; }
     void setBypassWhenNotConnected(bool b) { m_bypassWhenNotConnected = b; }
     bool getBufferSizeByPlugin() const { return m_bufferSizeByPlugin; }
@@ -512,6 +540,9 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     AudioRingBuffer<float> m_bypassBufferF;
     AudioRingBuffer<double> m_bypassBufferD;
     std::mutex m_bypassBufferMtx;
+    AudioBuffer<float> m_sendTmpBufferF;
+    AudioBuffer<double> m_sendTmpBufferD;
+    std::atomic_bool m_latencyUpdatePending{false};
 
     String m_settingsA, m_settingsB;
 
@@ -531,6 +562,8 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     bool m_disableTray = false;
     bool m_disableRecents = false;
     bool m_keepEditorOpen = false;
+    bool m_allOutputsActive = false;
+    File m_lastPresetSaveDir;
     std::atomic_bool m_bypassWhenNotConnected{false};
     bool m_bufferSizeByPlugin = false;
 
@@ -617,6 +650,13 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     template <typename T>
     void processBlockBypassedInternal(AudioBuffer<T>& buf, AudioRingBuffer<T>& bypassBuffer);
+
+    using AutomationParams = std::vector<std::tuple<int, int, int, int>>;
+
+    // Sends a slot to the server and collects its automation assignments. The caller holds m_loadedPluginsSyncMtx.
+    bool addLoadedPlugin(int idx, LoadedPlugin& p, AutomationParams& automationParams);
+    bool isActiveServer(const ServerInfo& srv);
+    void reloadChangedPlugins(std::vector<LoadedPlugin>& next);
 
     LoadedPlugin& getLoadedPluginNoLock(int idx) {
         return idx > -1 && idx < (int)m_loadedPlugins.size() ? m_loadedPlugins[(size_t)idx] : m_unusedDummyPlugin;

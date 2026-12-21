@@ -180,7 +180,7 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
     logln("showing editor for " << proc->getName() << " (channel=" << channel << ") at " << x << "x" << y);
 
     m_currentTid = tid;
-    m_imgCounter = 0;
+    m_lastAreaCheckMs = Time::getMillisecondCounter();
 
     auto srv = getApp()->getServer();
     if (nullptr == srv) {
@@ -244,7 +244,9 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
                         return;
                     }
                     // check for undetected plugin UI bounds changes
-                    if (++m_imgCounter % 30 == 0) {
+                    // time based (~1s) as unchanged frames are no longer delivered at 30fps
+                    if (auto now = Time::getMillisecondCounter(); now - m_lastAreaCheckMs >= 1000) {
+                        m_lastAreaCheckMs = now;
                         runOnMsgThreadAsync([tid] { getApp()->updateScreenCaptureArea(tid); });
                     }
                     std::lock_guard<std::mutex> lock(m_currentImageLock);

@@ -138,6 +138,12 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
                 srv2->setScreenMouseOffsetY(0);
             }
 
+            auto winOffsetParts = StringArray::fromTokens(m_screenCapturingTab.getWindowOffsetXYText(), "x", "");
+            srv2->setPluginWindowX(winOffsetParts[0].getIntValue());
+            srv2->setPluginWindowY(winOffsetParts[1].getIntValue());
+
+            srv2->setBindAddress(m_mainTab.getBindAddressText());
+
             // startup servers
             auto ranges = StringArray::fromTokens(m_mainTab.getIdText(), ",", "");
             String valid;
