@@ -46,7 +46,10 @@ void GenericEditor::resized() {
         for (int i = 0; i < (int)params.size(); i++) {
             auto& param = params[(size_t)i];
             if (param.category > AudioProcessorParameter::genericParameter) {
-                continue;  // Parameters like meters are not supported for now.
+                // Parameters like meters are not supported for now. Components and trackers are looked up by param index.
+                m_components.add(nullptr);
+                m_gestureTrackers.add(nullptr);
+                continue;
             }
 
             auto lbl = std::make_unique<Label>("lbl", param.name);

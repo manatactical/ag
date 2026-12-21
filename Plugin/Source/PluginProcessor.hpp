@@ -294,8 +294,12 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     ChannelSet& getActiveChannels() { return m_activeChannels; }
 
+    // processBlock reads the mapping, so it is kept out while we rebuild it. suspendProcessing takes the host's callback
+    // lock: never call this (or anything else that suspends) while holding m_loadedPluginsSyncMtx or a client mutex.
     void updateChannelMapping() {
+        suspendProcessing(true);
         m_channelMapper.createPluginMapping(m_activeChannels);
+        suspendProcessing(false);
         m_channelMapper.print();
     }
 
@@ -315,7 +319,10 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     void enableMonoChannel(int idx, int channel);
     void disableMonoChannel(int idx, int channel);
     int getActivePlugin() const { return m_activePlugin; }
-    int getActivePluginChannel() { return getLoadedPlugin(m_activePlugin).activeChannel; }
+    int getActivePluginChannel() {
+        std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+        return getLoadedPluginNoLock(m_activePlugin).activeChannel;
+    }
     StringArray getOutputChannelNames() const;
     String getPluginChannelName(int ch);
     String getActivePluginChannelName() { return getPluginChannelName(getActivePluginChannel()); }
@@ -444,14 +451,14 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         float getValue() const override;
         void setValue(float newValue) override;
         float getValueForText(const String& /* text */) const override { return 0; }
-        float getDefaultValue() const override { return getParam().defaultValue; }
+        float getDefaultValue() const override { return getParamCopy().defaultValue; }
         String getName(int maximumStringLength) const override;
-        String getLabel() const override { return getParam().label; }
-        int getNumSteps() const override { return getParam().numSteps; }
-        bool isDiscrete() const override { return getParam().isDiscrete; }
-        bool isBoolean() const override { return getParam().isBoolean; }
-        bool isOrientationInverted() const override { return getParam().isOrientInv; }
-        bool isMetaParameter() const override { return getParam().isMeta; }
+        String getLabel() const override { return getParamCopy().label; }
+        int getNumSteps() const override { return getParamCopy().numSteps; }
+        bool isDiscrete() const override { return getParamCopy().isDiscrete; }
+        bool isBoolean() const override { return getParamCopy().isBoolean; }
+        bool isOrientationInverted() const override { return getParamCopy().isOrientInv; }
+        bool isMetaParameter() const override { return getParamCopy().isMeta; }
 
       private:
         friend PluginProcessor;
@@ -464,8 +471,15 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
         const LoadedPlugin& getPlugin() const { return m_proc.getLoadedPluginNoLock(m_idx); }
         LoadedPlugin& getPlugin() { return m_proc.getLoadedPluginNoLock(m_idx); }
-        const Client::Parameter& getParam() const { return getPlugin().params[(size_t)m_channel][(size_t)m_paramIdx]; }
-        Client::Parameter& getParam() { return getPlugin().params[(size_t)m_channel][(size_t)m_paramIdx]; }
+        // needs m_loadedPluginsSyncMtx, nullptr for an unassigned slot
+        Client::Parameter* findParam() const { return m_proc.findParameterNoLock(m_idx, m_channel, m_paramIdx); }
+
+        // hosts call the getters on any thread while onConnect refills the params
+        Client::Parameter getParamCopy() const {
+            std::lock_guard<std::mutex> lock(m_proc.m_loadedPluginsSyncMtx);
+            auto* param = findParam();
+            return nullptr != param ? *param : m_proc.m_unusedParam;
+        }
 
         void reset() {
             m_idx = -1;
@@ -660,6 +674,18 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     LoadedPlugin& getLoadedPluginNoLock(int idx) {
         return idx > -1 && idx < (int)m_loadedPlugins.size() ? m_loadedPlugins[(size_t)idx] : m_unusedDummyPlugin;
+    }
+
+    Client::Parameter* findParameterNoLock(int idx, int channel, int paramIdx) {
+        if (idx < 0 || idx >= (int)m_loadedPlugins.size()) {
+            return nullptr;
+        }
+        auto& params = m_loadedPlugins[(size_t)idx].params;
+        if (channel < 0 || channel >= (int)params.size() || paramIdx < 0 ||
+            paramIdx >= (int)params[(size_t)channel].size()) {
+            return nullptr;
+        }
+        return &params[(size_t)channel][(size_t)paramIdx];
     }
 
     ENABLE_ASYNC_FUNCTORS();

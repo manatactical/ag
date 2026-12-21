@@ -118,6 +118,10 @@ class AudioRingBuffer {
     }
 
     void process(T* const* src, int numSamples) {
+        // a chunk is half the ring, so a smaller ring (latency 0, not yet resized) would never make progress
+        if (m_samples < 2) {
+            return;
+        }
         int offset = 0;
         while (numSamples > 0) {
             int samples = jmin(numSamples, (int)m_samples / 2);

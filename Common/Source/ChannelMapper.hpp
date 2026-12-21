@@ -19,7 +19,7 @@ namespace e47 {
 
 class ChannelMapper : public LogTagDelegate {
   public:
-    ChannelMapper(LogTag* tag) : LogTagDelegate(tag) {}
+    ChannelMapper(LogTag* tag) : LogTagDelegate(tag) { reset(); }
     ChannelMapper(LogTag* tag, const ChannelSet& activeChannels, bool pluginMode) : ChannelMapper(tag) {
         createMappingInternal(activeChannels, pluginMode);
     }
@@ -36,8 +36,8 @@ class ChannelMapper : public LogTagDelegate {
 
     void reset() {
         traceScope();
-        m_fwdMap.clear();
-        m_revMap.clear();
+        m_fwdMap.fill(-1);
+        m_revMap.fill(-1);
     }
 
     template <typename T>
@@ -81,13 +81,16 @@ class ChannelMapper : public LogTagDelegate {
     }
 
   private:
-    using MapType = std::unordered_map<int, int>;
+    // fixed-size: no allocation or rehash that the audio thread could run into, well above any supported channel count
+    static constexpr int MAX_CHANNELS = 256;
+    using MapType = std::array<int, MAX_CHANNELS>;
     MapType m_fwdMap, m_revMap;
 
     // Creates a mapping to copy channels of one buffer to a reduced buffer containing only the active channels provided
     void createMappingInternal(const ChannelSet& activeChannels, bool pluginMode) {
         reset();
         int chSrc = 0, chDst = 0;
+        int numChannels = jmin((int)activeChannels.getNumChannelsCombined(), MAX_CHANNELS);
         if (activeChannels.getNumChannels(true)) {  // fx
             MapType *fwdMap, *revMap;
             if (pluginMode) {
@@ -99,25 +102,25 @@ class ChannelMapper : public LogTagDelegate {
                 revMap = &m_fwdMap;
             }
             // input channels exists, so we map from a larger buffer to a smaller buffer and back
-            for (; chSrc < activeChannels.getNumChannelsCombined(); chSrc++) {
+            for (; chSrc < numChannels; chSrc++) {
                 if (activeChannels.isInputActive(chSrc)) {
-                    (*fwdMap)[chSrc] = chDst;
+                    (*fwdMap)[(size_t)chSrc] = chDst;
                     if (activeChannels.isOutputActive(chSrc)) {
                         // reverse mapping only for active outputs
-                        (*revMap)[chDst] = chSrc;
+                        (*revMap)[(size_t)chDst] = chSrc;
                     }
                     chDst++;
                 }
             }
         } else {  // inst
-            for (; chSrc < activeChannels.getNumChannelsCombined(); chSrc++) {
+            for (; chSrc < numChannels; chSrc++) {
                 if (activeChannels.isOutputActive(chSrc)) {
                     if (pluginMode) {
                         // no input channels, we just create a reverse map for the plugin side
-                        m_revMap[chDst++] = chSrc;
+                        m_revMap[(size_t)chDst++] = chSrc;
                     } else {
                         // and also invert the direction for the server
-                        m_revMap[chSrc] = chDst++;
+                        m_revMap[(size_t)chSrc] = chDst++;
                     }
                 }
             }
@@ -130,7 +133,7 @@ class ChannelMapper : public LogTagDelegate {
             return;
         }
         // fixed-size to avoid a heap allocation per audio block; well above any channel count we support
-        std::bitset<256> mapped;
+        std::bitset<MAX_CHANNELS> mapped;
         for (int ch = 0; ch < src->getNumChannels(); ch++) {
             int chMapped = reverse ? getMappedChannelReverse(ch) : getMappedChannel(ch);
             if (chMapped > -1) {
@@ -149,21 +152,9 @@ class ChannelMapper : public LogTagDelegate {
         }
     }
 
-    int getMappedChannel(int ch) const {
-        auto it = m_fwdMap.find(ch);
-        if (it != m_fwdMap.end()) {
-            return it->second;
-        }
-        return -1;
-    }
+    int getMappedChannel(int ch) const { return ch >= 0 && ch < MAX_CHANNELS ? m_fwdMap[(size_t)ch] : -1; }
 
-    int getMappedChannelReverse(int ch) const {
-        auto it = m_revMap.find(ch);
-        if (it != m_revMap.end()) {
-            return it->second;
-        }
-        return -1;
-    }
+    int getMappedChannelReverse(int ch) const { return ch >= 0 && ch < MAX_CHANNELS ? m_revMap[(size_t)ch] : -1; }
 
     template <typename T>
     void copyChannel(const AudioBuffer<T>* src, int chSrc, AudioBuffer<T>* dst, int chDst) const {

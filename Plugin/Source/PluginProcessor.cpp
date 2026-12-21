@@ -511,7 +511,9 @@ void PluginProcessor::prepareToPlay(double sampleRate, int blckSize) {
     channelsSC = jmin(channelsSC, Defaults::PLUGIN_CHANNELS_SC);
     channelsOut = jmin(channelsOut, Defaults::PLUGIN_CHANNELS_OUT);
     m_activeChannels.setNumChannels(channelsIn + channelsSC, channelsOut);
-    updateChannelMapping();
+    // the host does not process while preparing, updateChannelMapping() would end a suspension of the caller
+    m_channelMapper.createPluginMapping(m_activeChannels);
+    m_channelMapper.print();
 
     m_client->init(channelsIn, channelsOut, channelsSC, sampleRate, clientBlockSize, isUsingDoublePrecision());
 
@@ -592,7 +594,9 @@ void PluginProcessor::setCustomBlockSize(int b) {
     if (!m_bufferSizeByPlugin) {
         saveConfig();
     }
+    suspendProcessing(true);
     prepareToPlay(getSampleRate(), getCustomBlockSize());
+    suspendProcessing(false);
 }
 
 template <typename T>
@@ -861,16 +865,20 @@ void PluginProcessor::updateLatency() {
 
     int samples = jmax(0, m_client->getLatencySamples());
     logln("updating latency samples to " << samples);
-    setLatencySamples(samples);
     int channels = getTotalNumOutputChannels();
 
-    std::lock_guard<std::mutex> lock(m_bypassBufferMtx);
-    m_bypassBufferF.resize(channels, samples * 2);
-    m_bypassBufferF.clear();
-    m_bypassBufferF.setReadOffset(samples);
-    m_bypassBufferD.resize(channels, samples * 2);
-    m_bypassBufferD.clear();
-    m_bypassBufferD.setReadOffset(samples);
+    // size the bypass delay before the host learns about the new latency
+    {
+        std::lock_guard<std::mutex> lock(m_bypassBufferMtx);
+        m_bypassBufferF.resize(channels, samples * 2);
+        m_bypassBufferF.clear();
+        m_bypassBufferF.setReadOffset(samples);
+        m_bypassBufferD.resize(channels, samples * 2);
+        m_bypassBufferD.clear();
+        m_bypassBufferD.setReadOffset(samples);
+    }
+
+    setLatencySamples(samples);
 }
 
 bool PluginProcessor::hasEditor() const { return true; }
@@ -985,8 +993,10 @@ bool PluginProcessor::setState(const json& j) {
     int activeServer = jsonGetValue(j, "activeServer", -1);
 
     if (jsonHasValue(j, "ActiveChannels")) {
+        suspendProcessing(true);
         m_activeChannels = jsonGetValue(j, "ActiveChannels", (uint64)3);
         m_channelMapper.createPluginMapping(m_activeChannels);
+        suspendProcessing(false);
     }
 
     if (jsonHasValue(j, "NumberOfBuffers") && m_bufferSizeByPlugin) {
@@ -1031,7 +1041,14 @@ bool PluginProcessor::setState(const json& j) {
                     m_loadedPluginsCount++;
                 }
             }
+            // the slots of the old chain are gone, onConnect assigns the ones of the new chain
+            for (auto* p : getParameters()) {
+                if (auto* param = dynamic_cast<Parameter*>(p)) {
+                    param->reset();
+                }
+            }
         }
+        updateHostDisplay();
 
         if (requestedServer.isNotEmpty()) {
             m_client->setServer(requestedServer);
@@ -1530,10 +1547,17 @@ bool PluginProcessor::enableParamAutomation(int idx, int channel, int paramIdx, 
     bool updateHost = false;
     {
         std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
-        auto& param = m_loadedPlugins[(size_t)idx].params[(size_t)channel][(size_t)paramIdx];
+        // runs async after (re)connecting, the chain might have changed since the assignment was collected
+        auto* param = findParameterNoLock(idx, channel, paramIdx);
+        if (nullptr == param) {
+            logln("failed to enable automation: no such parameter");
+            return false;
+        }
+        // the configured number of slots can grow at runtime, the parameters are only created once
+        int numSlots = jmin(m_numberOfAutomationSlots, getParameters().size());
         Parameter* pparam = nullptr;
         if (slot == -1) {
-            for (slot = 0; slot < m_numberOfAutomationSlots; slot++) {
+            for (slot = 0; slot < numSlots; slot++) {
                 pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
                 if (pparam->m_idx == -1) {
                     logln("  using slot " << slot);
@@ -1543,12 +1567,12 @@ bool PluginProcessor::enableParamAutomation(int idx, int channel, int paramIdx, 
         } else {
             pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
         }
-        if (slot < m_numberOfAutomationSlots) {
+        if (nullptr != pparam && slot >= 0 && slot < numSlots) {
             pparam->m_idx = idx;
             pparam->m_channel = channel;
             pparam->m_paramIdx = paramIdx;
-            pparam->m_value = param.currentValue;
-            param.automationSlot = slot;
+            pparam->m_value = param->currentValue;
+            param->automationSlot = slot;
             updateHost = true;
         }
     }
@@ -1742,9 +1766,10 @@ void PluginProcessor::parameterValueChanged(int parameterIndex, float newValue) 
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
             auto& plugin = getLoadedPluginNoLock(m_activePlugin);
             if (nullptr != pparam && m_activePlugin == pparam->m_idx && plugin.activeChannel == pparam->m_channel) {
-                auto& param = pparam->getParam();
-                param.currentValue = newValue;
-                updated = true;
+                if (auto* param = pparam->findParam()) {
+                    param->currentValue = newValue;
+                    updated = true;
+                }
             }
         }
         if (updated) {
@@ -1913,7 +1938,8 @@ String PluginProcessor::Parameter::getName(int maximumStringLength) const {
     String name;
     {
         std::lock_guard<std::mutex> lock(m_proc.m_loadedPluginsSyncMtx);
-        name << m_slotId << ":" << getPlugin().name << ":" << getParam().name;
+        auto* param = findParam();
+        name << m_slotId << ":" << getPlugin().name << ":" << (nullptr != param ? param->name : String());
     }
     if (name.length() <= maximumStringLength) {
         return name;
@@ -1975,15 +2001,17 @@ void PluginProcessor::TrayConnection::sendStatus() {
     j["instrument"] = false;
 #endif
     j["colour"] = track.colourARGB.value_or(0);
-    j["loadedPlugins"] = client.getLoadedPluginsString().toStdString();
+    j["loadedPlugins"] = m_processor->getLoadedPluginsString().toStdString();
     // the tray shows a warning for a chain with failed slots, even though audio still passes through them
     std::stringstream str;
     bool first = true;
-    for (int idx = 0; idx < m_processor->getNumOfLoadedPlugins(); idx++) {
-        auto& plug = m_processor->getLoadedPlugin(idx);
-        if (!plug.ok) {
-            str << (first ? String() : newLine) << plug.name << ": " << plug.error;
-            first = false;
+    {
+        std::lock_guard<std::mutex> lock(m_processor->m_loadedPluginsSyncMtx);
+        for (auto& plug : m_processor->m_loadedPlugins) {
+            if (!plug.ok) {
+                str << (first ? String() : newLine) << plug.name << ": " << plug.error;
+                first = false;
+            }
         }
     }
     j["loadedPluginsOk"] = m_processor->m_loadedPluginsOk.load() && first;

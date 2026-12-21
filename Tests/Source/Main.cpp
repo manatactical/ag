@@ -22,6 +22,8 @@
 #include "Plugin/ReusablePrefixTest.hpp"
 #include "Plugin/AudioMessageTest.hpp"
 #include "Plugin/AudioMidiBufferTest.hpp"
+#include "Common/AudioRingBufferTest.hpp"
+#include "Common/ChannelMapperTest.hpp"
 #endif
 
 namespace e47 {
