@@ -409,8 +409,9 @@ class AudioMessage : public LogTagDelegate {
                         MessageHelper::seterrstr(e, "midi data");
                         return false;
                     }
-                    // skip events with a position outside of the block, the data is consumed already
-                    if (inRange(midiHdr.sampleNumber, m_reqHeader.samples - 1)) {
+                    // Skip events with a position outside of the block, the data is consumed already. Instruments send
+                    // no audio (samples = 0), only samplesRequested has the block length then.
+                    if (inRange(midiHdr.sampleNumber, jmax(m_reqHeader.samples, m_reqHeader.samplesRequested) - 1)) {
                         midi.addEvent(midiData.data(), midiHdr.size, midiHdr.sampleNumber);
                     }
                 }

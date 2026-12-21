@@ -263,6 +263,33 @@ class AudioMessageTest : public UnitTest {
         expectEquals(midi.getNumEvents(), 0);
     }
 
+    // instruments send no audio, the block length is only in samplesRequested
+    void checkMidiOnly(StreamingSocket& a, StreamingSocket& b) {
+        LogTag tag("test");
+        AudioMessage tx(&tag), rx(&tag);
+        Meter bytes;
+        MessageHelper::Error e;
+        AudioBuffer<float> in, outF;
+        AudioBuffer<double> outD;
+        MidiBuffer midiIn, midiOut;
+        midiIn.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 0);
+        midiIn.addEvent(MidiMessage::noteOff(1, 60), 63);
+        AudioPlayHead::PositionInfo pos, posOut;
+        Uuid traceId;
+        expect(tx.sendToServer(&a, in, midiIn, pos, 2, 64, &e, bytes), "send");
+        expect(rx.readFromClient(&b, outF, outD, midiOut, posOut, &e, bytes, traceId), "read");
+        expectEquals(outF.getNumSamples(), 64);
+        expectEquals(midiOut.getNumEvents(), 2);
+        compareMidi(midiIn, midiOut);
+
+        // outside of the block
+        midiIn.clear();
+        midiIn.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 64);
+        expect(tx.sendToServer(&a, in, midiIn, pos, 2, 64, &e, bytes), "send");
+        expect(rx.readFromClient(&b, outF, outD, midiOut, posOut, &e, bytes, traceId), "read");
+        expectEquals(midiOut.getNumEvents(), 0);
+    }
+
     // a request delivered in two partial writes
     void checkPartialWrites(StreamingSocket& a, StreamingSocket& b, const std::vector<char>& frame) {
         LogTag tag("test");
@@ -313,6 +340,9 @@ class AudioMessageTest : public UnitTest {
         }
         roundTrip<float>(a, *b, 2, 0, false);
         roundTrip<double>(a, *b, 1, 0, false);
+
+        beginTest("midi without audio");
+        checkMidiOnly(a, *b);
 
         beginTest("wire layout");
         std::vector<char> frame = checkRequest<float>(a, *b, true);
