@@ -41,7 +41,7 @@ macro(ag_add_testrunner type)
       AG_UNIT_TEST_SERVER
       AG_SERVER
       JUCE_PLUGINHOST_VST3=1
-      JUCE_PLUGINHOST_VST=1)
+      JUCE_PLUGINHOST_VST=${AG_PLUGINHOST_VST})
   elseif(${type} STREQUAL "fx")
     target_sources(${BINNAME} PRIVATE ${AG_SOURCES_PLUGIN})
     target_compile_definitions(${BINNAME} PRIVATE
@@ -82,5 +82,16 @@ macro(ag_add_testrunner type)
 
 endmacro()
 
-ag_add_testrunner(server)
+if(AG_SDKS_ROOT)
+  set(AG_PLUGINHOST_VST 1)
+else()
+  set(AG_PLUGINHOST_VST 0)
+endif()
+
+# The server uses screen capturing APIs, that have been removed with the macOS 15 SDK target
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND AG_MACOS_TARGET VERSION_GREATER_EQUAL 15)
+  message(STATUS "Target testrunner-server disabled: needs a macOS target below 15.")
+else()
+  ag_add_testrunner(server)
+endif()
 ag_add_testrunner(fx)

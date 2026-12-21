@@ -25,7 +25,7 @@ jobs:
             os: macos-15
             configure: >-
               -G Ninja -DCMAKE_BUILD_TYPE=Release
-              -DAG_WITH_SERVER=OFF -DAG_ENABLE_CODE_SIGNING=OFF -DAG_MACOS_TARGET=15.0
+              -DAG_WITH_SERVER=OFF -DAG_WITH_TESTS=ON -DAG_ENABLE_CODE_SIGNING=OFF -DAG_MACOS_TARGET=15.0
             artifact: build/Plugin/*_artefacts/Release/
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -70,6 +70,10 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release
+
+      - name: Test
+        if: runner.os == 'macOS'
+        run: build/Tests/testrunner-fx_artefacts/Release/testrunner-fx
 
       - uses: actions/upload-artifact@v4
         with:
