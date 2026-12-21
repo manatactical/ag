@@ -487,7 +487,11 @@ inline T jsonGetValue(const json& j, const String& name, const T& def) {
     if (!jsonHasValue(j, name)) {
         return def;
     }
-    return j[name.toStdString()].get<T>();
+    try {
+        return j[name.toStdString()].get<T>();
+    } catch (const json::exception&) {
+        return def;  // wrong type, e.g. a hand edited config file
+    }
 }
 
 template <>

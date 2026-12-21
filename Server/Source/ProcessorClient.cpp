@@ -10,6 +10,7 @@
 #include "App.hpp"
 #include "Server.hpp"
 #include "Defaults.hpp"
+#include "Sandbox.hpp"
 
 namespace e47 {
 
@@ -224,7 +225,10 @@ bool ProcessorClient::connectSandbox() {
             success = false;
         }
 
-        if (!success) {
+        if (success) {
+            setNoInherit(*m_sockCmdOut);
+            setNoInherit(*m_sockCmdIn);
+        } else {
             m_sockCmdOut.reset();
             m_sockCmdIn.reset();
         }
@@ -248,6 +252,7 @@ bool ProcessorClient::connectSandbox() {
         }
 
         if (success) {
+            setNoInherit(*m_sockAudio);
             m_bytesOutMeter = Metrics::getStatistic<Meter>("SandboxBytesOut");
             m_bytesInMeter = Metrics::getStatistic<Meter>("SandboxBytesIn");
         } else {

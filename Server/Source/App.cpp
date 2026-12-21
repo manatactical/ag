@@ -249,7 +249,7 @@ void App::initialise(const String& commandLineParameters) {
                     uint32 ec = 0;
                     bool done = false;
                     do {
-                        if (proc.start(procArgs)) {
+                        if (proc.start(procArgs, 0)) {
                             while (proc.isRunning()) {
                                 Thread::sleep(100);
                                 if (m_stopChild) {
@@ -301,7 +301,7 @@ void App::initialise(const String& commandLineParameters) {
                         procArgs.add(File::getSpecialLocation(File::currentExecutableFile).getFullPathName());
                         procArgs.addArray(args);
                         procArgs.addArray({"-id", String(id)});
-                        proc.start(procArgs);
+                        proc.start(procArgs, 0);
                     }
                     for (int i = 0; i < ids.size(); i++) {
                         auto& proc = masters[(size_t)i];

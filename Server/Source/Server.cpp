@@ -766,7 +766,8 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
         logln("warning: can't open pipe " << pipeName);
     }
     bool blacklist = false;
-    if (proc.start(args)) {
+    // no output pipes: nobody reads them and a chatty plugin would block on a full one
+    if (proc.start(args, 0)) {
         const int secondsPerPlugin = 30;
         std::atomic_int secondsLeft{secondsPerPlugin};
 
@@ -1139,17 +1140,18 @@ std::vector<std::pair<int, String>> Server::findPortHolders() {
         }
     }
 #elif JUCE_WINDOWS
-    // prints "<pid> <process name>"; no double quotes, as the argument gets quoted by ChildProcess
+    // prints "<pid> <process name>" per listener; no double quotes, as the argument gets quoted by ChildProcess
     args.add("powershell");
     args.add("-Command");
-    args.add("& {$c = Get-NetTCPConnection -LocalPort " + String(port) +
-             " | Select-Object -First 1; if ($c) { $n = (Get-Process -Id $c.OwningProcess).ProcessName; "
-             "Write-Output ($c.OwningProcess.ToString() + ' ' + $n) }}");
+    args.add("& {Get-NetTCPConnection -LocalPort " + String(port) +
+             " -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | "
+             "ForEach-Object { Write-Output ($_.ToString() + ' ' + (Get-Process -Id $_).ProcessName) }}");
     if (proc.start(args, ChildProcess::wantStdOut)) {
-        auto out = proc.readAllProcessOutput().trim();
-        int pid = out.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-        if (pid > 0) {
-            holders.emplace_back(pid, out.fromFirstOccurrenceOf(" ", false, false).trim());
+        for (auto& line : StringArray::fromLines(proc.readAllProcessOutput())) {
+            int pid = line.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+            if (pid > 0) {
+                holders.emplace_back(pid, line.fromFirstOccurrenceOf(" ", false, false).trim());
+            }
         }
     }
 #endif
@@ -1164,6 +1166,9 @@ void Server::checkPort() {
     // master socket.
     bool killed = false;
     for (auto& holder : findPortHolders()) {
+        if (holder.first == getOwnProcessId()) {
+            continue;
+        }
         auto pid = String(holder.first);
         logln("about to kill process " << pid << " that blocks server port " << port);
         ChildProcess kproc;
@@ -1175,9 +1180,17 @@ void Server::checkPort() {
     }
 #elif JUCE_WINDOWS
     for (auto& holder : findPortHolders()) {
+        if (holder.first == getOwnProcessId()) {
+            continue;
+        }
+        // only replace an old AudioGridder server, never kill a foreign program
+        if (!holder.second.startsWithIgnoreCase("AudioGridder")) {
+            logln("server port " << port << " is used by " << holder.second << " (PID " << holder.first << ")");
+            continue;
+        }
         logln("about to kill process " << holder.first << " that blocks server port " << port);
         ChildProcess kproc;
-        kproc.start("taskkill /T /F /PID " + String(holder.first));
+        kproc.start("taskkill /T /F /PID " + String(holder.first), 0);
         sleep(3000);
     }
 #endif
@@ -1284,11 +1297,13 @@ void Server::runServer() {
         if (!m_masterSocketLocal.createListener(socketPath)) {
             logln("failed to create local master listener");
         }
+        setNoInherit(m_masterSocketLocal);
     }
 
     auto bindHost = getBindHost();
     logln("creating listener " << (bindHost.isEmpty() ? "*" : bindHost) << ":" << (m_port + getId()));
     if (m_masterSocket.createListener6(m_port + getId(), bindHost)) {
+        setNoInherit(m_masterSocket);
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         m_workerReaper = std::make_unique<WorkerReaper>(*this);
         while (!threadShouldExit()) {
@@ -1303,6 +1318,7 @@ void Server::runServer() {
                 clnt = accept(&m_masterSocket, 100, [this] { return threadShouldExit(); });
             }
             if (nullptr != clnt) {
+                setNoInherit(*clnt);
                 HandshakeRequest cfg;
                 // shortcut: inline handshake read still blocks the accept loop up to 500 ms per idle connector; move to a thread if that becomes a problem
                 bool handshakeOk = e47::read(clnt, &cfg, sizeof(cfg), 500);
@@ -1385,7 +1401,7 @@ void Server::runServer() {
                     logln("creating sandbox " << id);
                     if (sandbox->launchWorkerProcess(
                             File::getSpecialLocation(File::currentExecutableFile), Defaults::SANDBOX_CMD_PREFIX,
-                            {"-id", String(getId()), "-islocal", String((int)isLocal), "-clientid", id}, 3000, 30000)) {
+                            {"-id", String(getId()), "-islocal", String((int)isLocal), "-clientid", id}, 3000, 30000, 0)) {
                         sandbox->onPortReceived = [this, id, clntPtr](int sandboxPort) {
                             traceScope();
                             if (!sendHandshakeResponse(clntPtr.get(), true, sandboxPort)) {
@@ -1633,6 +1649,8 @@ void Server::runSandboxPlugin() {
         }
     }
 
+    setNoInherit(*workerMasterSocket);
+
     loadKnownPluginList();
     parsePluginLayouts(getOpt("pluginId", String()));
     m_pluginList.sort(KnownPluginList::sortAlphabetically, true);
@@ -1653,6 +1671,10 @@ void Server::runSandboxPlugin() {
         }
 
         while (w->isThreadRunning() && !threadShouldExit()) {
+            // the worker thread can be stuck in a plugin call, while the parent process is gone already
+            if (!w->isAudioOk()) {
+                armExitWatchdog();
+            }
             sleepExitAware(100);
         }
 
@@ -1701,6 +1723,7 @@ bool Server::createWorkerListener(std::shared_ptr<StreamingSocket> sock, bool is
             }
         }
     }
+    setNoInherit(*sock);
     return sock->isConnected();
 }
 
@@ -1772,6 +1795,7 @@ void Server::handleDisconnectedFromMaster() {
     traceScope();
     if (m_sandboxConnectedToMaster.exchange(false)) {
         logln("disconnected from sandbox master");
+        armExitWatchdog();
         signalThreadShouldExit();
         getApp()->prepareShutdown();
     }

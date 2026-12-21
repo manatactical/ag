@@ -8,7 +8,51 @@
 #include "Sandbox.hpp"
 #include "Server.hpp"
 
+#include <thread>
+
+#ifdef JUCE_WINDOWS
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace e47 {
+
+void setNoInherit([[maybe_unused]] StreamingSocket& sock) {
+#ifdef JUCE_WINDOWS
+    auto handle = (HANDLE)(pointer_sized_int)sock.getRawSocketHandle();
+    if (!SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0)) {
+        setLogTagStatic("sandbox");
+        logln("failed to disable socket inheritance: error " << (int)GetLastError());
+    }
+#endif
+}
+
+int getOwnProcessId() {
+#ifdef JUCE_WINDOWS
+    return (int)GetCurrentProcessId();
+#else
+    return (int)getpid();
+#endif
+}
+
+void armExitWatchdog() {
+    static std::atomic_bool armed{false};
+    if (armed.exchange(true)) {
+        return;
+    }
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(15));
+        setLogTagStatic("sandbox");
+        logln("shutdown timed out, forcing exit");
+#ifdef JUCE_WINDOWS
+        // not ExitProcess, the DLL detach of a hung plugin could block it
+        TerminateProcess(GetCurrentProcess(), 1);
+#else
+        std::_Exit(1);
+#endif
+    }).detach();
+}
 
 SandboxPeer::SandboxPeer(Server& server) : LogTagDelegate(&server), m_server(server) { initAsyncFunctors(); }
 SandboxPeer::~SandboxPeer() { stopAsyncFunctors(); }

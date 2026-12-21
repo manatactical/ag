@@ -11,6 +11,7 @@
 #include "Utils.hpp"
 
 #ifdef AG_UNIT_TEST_SERVER
+#include "Server/UtilsTest.hpp"  // first: later groups need installed plugins
 #include "Server/ScanPluginsTest.hpp"
 #include "Server/ProcessorChainTest.hpp"
 #include "Server/SandboxPluginTest.hpp"

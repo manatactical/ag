@@ -32,6 +32,7 @@ class Worker : public Thread, public LogTag {
     void run() override;
 
     void shutdown();
+    bool isAudioOk() const { return m_audio->isOkNoLock(); }
 
     void handleMessage(std::shared_ptr<Message<Quit>> msg);
     void handleMessage(std::shared_ptr<Message<AddPlugin>> msg);
