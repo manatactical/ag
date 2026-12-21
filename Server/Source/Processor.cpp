@@ -344,6 +344,10 @@ void Processor::setCallbacks(ParamValueChangeCallback valueChangeFn, ParamGestur
     onKeysFromSandbox = keysFn;
     onStatusChangeFromSandbox = statusChangeFn;
 
+    if (!m_isClient) {
+        m_paramFlushTimer.startTimerHz(30);
+    }
+
     if (auto c = getClient()) {
         c->onParamValueChange = [this](int channel, int paramIdx, float value) {
             onParamValueChange(m_chainIdx, channel, paramIdx, value);
@@ -353,6 +357,94 @@ void Processor::setCallbacks(ParamValueChangeCallback valueChangeFn, ParamGestur
         };
         c->onKeysFromSandbox = [this](Message<Key>& msg) { onKeysFromSandbox(msg); };
         c->onStatusChange = [this](bool ok, const String& err) { onStatusChangeFromSandbox(m_chainIdx, ok, err); };
+    }
+}
+
+void Processor::paramValueChanged(Listener& listener, int paramIdx, float value) {
+    auto* slot = isPositiveAndBelow(paramIdx, (int)listener.slots.size()) ? &listener.slots[(size_t)paramIdx] : nullptr;
+    if (!MessageManager::existsAndIsCurrentThread()) {
+        if (nullptr != slot) {
+            slot->value = value;
+            slot->valueChanged = true;
+            m_paramChangesPending = true;
+        }
+        return;
+    }
+    // changes made in the plugin UI reach the DAW right away, a parked value is outdated now
+    if (nullptr != slot) {
+        slot->valueChanged = false;
+    }
+    if (onParamValueChange) {
+        onParamValueChange(m_chainIdx, listener.channel, paramIdx, value);
+    }
+}
+
+void Processor::paramGestureChanged(Listener& listener, int paramIdx, bool gestureIsStarting) {
+    bool isValidIdx = isPositiveAndBelow(paramIdx, (int)listener.slots.size());
+    if (!MessageManager::existsAndIsCurrentThread()) {
+        if (isValidIdx) {
+            auto& slot = listener.slots[(size_t)paramIdx];
+            // shortcut: an end followed by a new start within one flush interval is sent as start, value, end
+            (gestureIsStarting ? slot.gestureStarted : slot.gestureEnded) = true;
+            m_paramChangesPending = true;
+        }
+        return;
+    }
+    // keep the order of parked changes and this gesture
+    if (isValidIdx) {
+        sendParamChange(takeParamChange(listener, paramIdx));
+    }
+    if (onParamGestureChange) {
+        onParamGestureChange(m_chainIdx, listener.channel, paramIdx, gestureIsStarting);
+    }
+}
+
+Processor::ParamChange Processor::takeParamChange(Listener& listener, int paramIdx) {
+    auto& slot = listener.slots[(size_t)paramIdx];
+    ParamChange change;
+    change.channel = listener.channel;
+    change.paramIdx = paramIdx;
+    change.gestureStarted = slot.gestureStarted.exchange(false);
+    change.valueChanged = slot.valueChanged.exchange(false);
+    change.gestureEnded = slot.gestureEnded.exchange(false);
+    change.value = slot.value;
+    return change;
+}
+
+void Processor::sendParamChange(const ParamChange& change) {
+    if (change.gestureStarted && onParamGestureChange) {
+        onParamGestureChange(m_chainIdx, change.channel, change.paramIdx, true);
+    }
+    if (change.valueChanged && onParamValueChange) {
+        onParamValueChange(m_chainIdx, change.channel, change.paramIdx, change.value);
+    }
+    if (change.gestureEnded && onParamGestureChange) {
+        onParamGestureChange(m_chainIdx, change.channel, change.paramIdx, false);
+    }
+}
+
+void Processor::flushParamChanges() {
+    if (!m_paramChangesPending.exchange(false)) {
+        return;
+    }
+    // collect first and send without the lock, the audio thread needs m_pluginMtx
+    std::vector<ParamChange> changes;
+    {
+        std::lock_guard<std::mutex> lock(m_pluginMtx);
+        for (auto& listener : m_listners) {
+            if (nullptr == listener) {
+                continue;
+            }
+            for (int i = 0; i < (int)listener->slots.size(); i++) {
+                auto change = takeParamChange(*listener, i);
+                if (change.gestureStarted || change.valueChanged || change.gestureEnded) {
+                    changes.push_back(change);
+                }
+            }
+        }
+    }
+    for (auto& change : changes) {
+        sendParamChange(change);
     }
 }
 
@@ -437,8 +529,6 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
         m_plugins.resize((size_t)m_channels);
         m_windows.resize((size_t)m_channels);
         m_listners.resize((size_t)m_channels);
-        m_multiMonoBypassBuffersF.resize((size_t)m_channels);
-        m_multiMonoBypassBuffersD.resize((size_t)m_channels);
 
         std::shared_ptr<AudioPluginInstance> p;
 
@@ -452,9 +542,7 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
             if (nullptr != p) {
                 std::lock_guard<std::mutex> lock(m_pluginMtx);
                 m_plugins[ch] = p;
-                m_listners[ch] = std::make_unique<Listener>(this, (int)ch);
-                m_multiMonoBypassBuffersF[ch] = std::make_unique<AudioRingBuffer<float>>();
-                m_multiMonoBypassBuffersD[ch] = std::make_unique<AudioRingBuffer<double>>();
+                m_listners[ch] = std::make_unique<Listener>(this, (int)ch, p->getParameters().size());
                 if (m_name.isEmpty()) {
                     m_name = p->getName();
                     m_traceName = "chain_process: " + m_name;
@@ -499,7 +587,13 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
 void Processor::unload() {
     traceScope();
 
-    if (!isLoaded()) {
+    // the timer has to be stopped on its thread, so no flush is running once this returns
+    if (m_paramFlushTimer.isTimerRunning()) {
+        runOnMsgThreadSync([&] { m_paramFlushTimer.stopTimer(); });
+    }
+
+    // a client whose sandbox crashed or restarts is not "loaded", but its thread still has to be stopped
+    if (!m_isClient && !isLoaded()) {
         return;
     }
 
@@ -515,11 +609,15 @@ void Processor::unload() {
             std::lock_guard<std::mutex> lock(m_pluginMtx);
             client = std::move(m_client);
         }
-        client->unload();
-        client->shutdown();
-        client->waitForThreadToExit(-1);
-        client.reset();
-        loadedCount--;
+        if (nullptr != client) {
+            // stop the recovery thread from starting a new sandbox
+            client->signalThreadShouldExit();
+            client->unload();
+            client->shutdown();
+            client->waitForThreadToExit(-1);
+            client.reset();
+            loadedCount--;
+        }
     } else {
         std::shared_ptr<AudioPluginInstance> plugin;
         std::unique_ptr<Listener> listener;
@@ -541,12 +639,20 @@ void Processor::unload() {
             }
             plugin.reset();
             listener.reset();
-            loadedCount--;
         }
+        loadedCount--;
         m_channels = 1;
     }
     m_name.clear();
     m_traceName.clear();
+}
+
+bool Processor::isLoadedNonBlocking() {
+    if (m_isClient) {
+        auto c = getClient();
+        return nullptr != c && c->isLoaded();
+    }
+    return isLoaded();
 }
 
 bool Processor::isLoaded() {
@@ -594,7 +700,16 @@ bool Processor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMes
             latencySamples = p->getLatencySamples();
             updateLatencyBuffers(latencySamples);
         }
+        auto& rings = getBypassBuffers<T>();
         if (!p->isSuspended()) {
+            if (m_lastKnownLatency > 0) {
+                bool multiMono = isPlugin && m_channels > 1;
+                int first = multiMono ? ch : 0;
+                int end = jmin(multiMono ? ch + 1 : buffer.getNumChannels(), buffer.getNumChannels(), (int)rings.size());
+                for (int i = first; i < end; i++) {
+                    feedDelay(*rings[(size_t)i], buffer.getWritePointer(i), buffer.getNumSamples());
+                }
+            }
             if (isPlugin && m_channels > 1) {
                 // multi-mono
                 ScopedNoDenormals noDenormals;
@@ -609,10 +724,11 @@ bool Processor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMes
             if (m_lastKnownLatency > 0) {
                 if (isPlugin && m_channels > 1) {
                     // multi-mono
-                    AudioBuffer<T> chBuffer(buffer.getArrayOfWritePointers() + ch, 1, buffer.getNumSamples());
-                    processBlockBypassedMultiMono(chBuffer, ch);
+                    if (ch < jmin(buffer.getNumChannels(), (int)rings.size())) {
+                        delayChannel(*rings[(size_t)ch], buffer.getWritePointer(ch), buffer.getNumSamples());
+                    }
                 } else {
-                    processBlockBypassed(buffer);
+                    processBlockBypassedInternal(buffer);
                 }
                 TimeTrace::addTracePoint(getProcessTraceName(ch, true));
             }
@@ -651,7 +767,16 @@ bool Processor::processBlock(AudioBuffer<double>& buffer, MidiBuffer& midiMessag
 }
 
 template <typename T>
-void Processor::processBlockBypassedInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer) {
+std::vector<std::unique_ptr<AudioRingBuffer<T>>>& Processor::getBypassBuffers() {
+    if constexpr (std::is_same_v<T, float>) {
+        return m_bypassBuffersF;
+    } else {
+        return m_bypassBuffersD;
+    }
+}
+
+template <typename T>
+void Processor::processBlockBypassedInternal(AudioBuffer<T>& buffer) {
     traceScope();
 
     auto totalNumInputChannels = m_chain.getTotalNumInputChannels();
@@ -670,41 +795,10 @@ void Processor::processBlockBypassedInternal(AudioBuffer<T>& buffer, AudioRingBu
         buffer.clear(i, 0, buffer.getNumSamples());
     }
 
-    if (bypassBuffer.getNumChannels() < totalNumOutputChannels) {
-        logln("bypass buffer has less channels than needed, buffer: " << bypassBuffer.getNumChannels()
-                                                                      << ", needed: " << totalNumOutputChannels);
-        for (auto i = 0; i < totalNumOutputChannels; ++i) {
-            buffer.clear(i, 0, buffer.getNumSamples());
-        }
-        return;
+    auto& rings = getBypassBuffers<T>();
+    for (int ch = 0; ch < jmin((int)rings.size(), buffer.getNumChannels()); ch++) {
+        delayChannel(*rings[(size_t)ch], buffer.getWritePointer(ch), buffer.getNumSamples());
     }
-
-    bypassBuffer.process(buffer.getArrayOfWritePointers(), buffer.getNumSamples());
-}
-
-void Processor::processBlockBypassed(AudioBuffer<float>& buffer) {
-    processBlockBypassedInternal(buffer, m_bypassBufferF);
-}
-
-void Processor::processBlockBypassed(AudioBuffer<double>& buffer) {
-    processBlockBypassedInternal(buffer, m_bypassBufferD);
-}
-
-template <typename T>
-void Processor::processBlockBypassedMultiMonoInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer) {
-    traceScope();
-    traceln("  buffer: channels=" << buffer.getNumChannels() << ", samples=" << buffer.getNumSamples());
-    traceln("  bypass buffer: channels=" << bypassBuffer.getNumChannels()
-                                         << ", samples=" << bypassBuffer.getNumSamples());
-    bypassBuffer.process(buffer.getArrayOfWritePointers(), buffer.getNumSamples());
-}
-
-void Processor::processBlockBypassedMultiMono(AudioBuffer<float>& buffer, int ch) {
-    processBlockBypassedMultiMonoInternal(buffer, *m_multiMonoBypassBuffersF[(size_t)ch]);
-}
-
-void Processor::processBlockBypassedMultiMono(AudioBuffer<double>& buffer, int ch) {
-    processBlockBypassedMultiMonoInternal(buffer, *m_multiMonoBypassBuffersD[(size_t)ch]);
 }
 
 void Processor::prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock) {
@@ -762,6 +856,7 @@ void Processor::releaseResources() {
 
 void Processor::suspendProcessing(const bool shouldBeSuspended) {
     traceScope();
+    m_userBypassed = shouldBeSuspended;
     if (isLoaded()) {
         if (shouldBeSuspended) {
             if (m_isClient) {
@@ -813,30 +908,22 @@ void Processor::updateLatencyBuffers(int newLatency) {
     if (m_lastKnownLatency != newLatency) {
         m_lastKnownLatency = newLatency;
 
-        int channels = getTotalNumOutputChannels();
+        int channels = jmax(getTotalNumOutputChannels(), m_channels);
         logln("updating latency buffers of " << getName() << " to " << m_lastKnownLatency << " samples and " << channels
                                              << " channels");
-        m_bypassBufferF.resize(channels, m_lastKnownLatency * 2);
-        m_bypassBufferF.clear();
-        m_bypassBufferF.setReadOffset(m_lastKnownLatency);
-        m_bypassBufferD.resize(channels, m_lastKnownLatency * 2);
-        m_bypassBufferD.clear();
-        m_bypassBufferD.setReadOffset(m_lastKnownLatency);
-
-        if (m_channels > 1) {
-            for (int ch = 0; ch < m_channels; ch++) {
-                if (auto& b = m_multiMonoBypassBuffersF[(size_t)ch]) {
-                    b->resize(1, m_lastKnownLatency * 2);
-                    b->clear();
-                    b->setReadOffset(m_lastKnownLatency);
+        auto update = [&](auto& rings) {
+            rings.resize((size_t)channels);
+            for (auto& ring : rings) {
+                if (nullptr == ring) {
+                    ring = std::make_unique<typename std::decay_t<decltype(ring)>::element_type>();
                 }
-                if (auto& b = m_multiMonoBypassBuffersD[(size_t)ch]) {
-                    b->resize(1, m_lastKnownLatency * 2);
-                    b->clear();
-                    b->setReadOffset(m_lastKnownLatency);
-                }
+                ring->resize(1, m_lastKnownLatency * 2);
+                ring->clear();
+                ring->setReadOffset(m_lastKnownLatency);
             }
-        }
+        };
+        update(m_bypassBuffersF);
+        update(m_bypassBuffersD);
     }
 }
 
@@ -876,7 +963,7 @@ void Processor::setMonoChannels(uint64 channels) {
                 for (int ch = 0; ch < m_channels; ch++) {
                     if (auto p = getPlugin(ch)) {
                         if (cs.isOutputActive(ch)) {
-                            if (p->isSuspended()) {
+                            if (p->isSuspended() && !m_userBypassed) {
                                 if (m_fmt == VST3) {
                                     runOnMsgThreadSync(
                                         [&] { p->prepareToPlay(m_chain.getSampleRate(), m_chain.getBlockSize()); });
@@ -1232,13 +1319,14 @@ void Processor::setStateInformation(const String& settings) {
         }
     } else {
         auto saSettings = StringArray::fromTokens(settings, "|", "");
-        jassert(saSettings.size() == m_channels);
-        std::vector<MemoryBlock> blocks((size_t)m_channels);
-        for (int ch = 0; ch < m_channels; ch++) {
+        // settings stored with another channel layout can have less parts
+        int channels = jmin(m_channels, saSettings.size());
+        std::vector<MemoryBlock> blocks((size_t)channels);
+        for (int ch = 0; ch < channels; ch++) {
             blocks[(size_t)ch].fromBase64Encoding(saSettings.getReference(ch));
         }
         runOnMsgThreadSync([&] {
-            for (int ch = 0; ch < m_channels; ch++) {
+            for (int ch = 0; ch < channels; ch++) {
                 if (auto p = getPlugin(ch)) {
                     p->setStateInformation(blocks[(size_t)ch].getData(), (int)blocks[(size_t)ch].getSize());
                 }

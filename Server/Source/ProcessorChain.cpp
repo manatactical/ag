@@ -279,6 +279,12 @@ void ProcessorChain::delProcessor(int idx) {
         if (idx >= 0 && (size_t)idx < m_processors.size()) {
             removed = std::move(m_processors[(size_t)idx]);
             m_processors.erase(m_processors.begin() + idx);
+            // parameter and status callbacks report the chain index
+            for (size_t i = (size_t)idx; i < m_processors.size(); i++) {
+                if (nullptr != m_processors[i]) {
+                    m_processors[i]->setChainIndex((int)i);
+                }
+            }
         }
         updateNoLock();
     }
@@ -304,7 +310,7 @@ void ProcessorChain::updateNoLock() {
         if (nullptr != proc) {
             latency += proc->getLatencySamples();
             // a slot that failed to load must not take double precision away from the rest of the chain
-            if (!proc->supportsDoublePrecisionProcessing() && proc->isLoaded()) {
+            if (!proc->supportsDoublePrecisionProcessing() && proc->isLoadedNonBlocking()) {
                 supportsDouble = false;
             }
             m_extraChannels = jmax(m_extraChannels, proc->getExtraInChannels(), proc->getExtraOutChannels());

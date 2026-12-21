@@ -19,6 +19,7 @@ namespace e47 {
 
 class ProcessorChain;
 class SandboxPluginTest;
+class ProcessorParamTest;
 
 class Processor : public LogTagDelegate, public std::enable_shared_from_this<Processor> {
   public:
@@ -70,6 +71,8 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
               const PluginDescription* plugdesc = nullptr);
     void unload();
     bool isLoaded();
+    // does not wait for a restarting sandbox, safe to call with locks held that the audio thread needs
+    bool isLoadedNonBlocking();
 
     void setChainIndex(int idx) { m_chainIdx = idx; }
 
@@ -77,9 +80,6 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
 
     bool processBlock(AudioBuffer<float>& buffer, MidiBuffer& midiMessages, int& latencySamples);
     bool processBlock(AudioBuffer<double>& buffer, MidiBuffer& midiMessages, int& latencySamples);
-
-    void processBlockBypassed(AudioBuffer<float>& buffer);
-    void processBlockBypassed(AudioBuffer<double>& buffer);
 
     void prepareToPlay(double sampleRate, int maximumExpectedSamplesPerBlock);
     void releaseResources();
@@ -171,25 +171,51 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
 
   private:
     friend class SandboxPluginTest;
+    friend class ProcessorParamTest;
+
+    // Changes from other threads than the message thread (the audio thread!) must not be sent right away, they are
+    // parked here and sent by flushParamChanges()
+    struct ParamSlot {
+        std::atomic<float> value{0.0f};
+        std::atomic_bool valueChanged{false}, gestureStarted{false}, gestureEnded{false};
+    };
 
     struct Listener : AudioProcessorParameter::Listener {
         Processor* proc;
         int channel;
+        std::vector<ParamSlot> slots;
 
-        Listener(Processor* p, int c) : proc(p), channel(c) {}
+        Listener(Processor* p, int c, int numParams) : proc(p), channel(c), slots((size_t)numParams) {}
 
         void parameterValueChanged(int parameterIndex, float newValue) override {
-            if (proc->onParamValueChange) {
-                proc->onParamValueChange(proc->m_chainIdx, channel, parameterIndex, newValue);
-            }
+            proc->paramValueChanged(*this, parameterIndex, newValue);
         }
 
         void parameterGestureChanged(int parameterIndex, bool gestureIsStarting) override {
-            if (proc->onParamGestureChange) {
-                proc->onParamGestureChange(proc->m_chainIdx, channel, parameterIndex, gestureIsStarting);
-            }
+            proc->paramGestureChanged(*this, parameterIndex, gestureIsStarting);
         }
     };
+
+    struct ParamChange {
+        int channel = 0, paramIdx = 0;
+        bool gestureStarted = false, valueChanged = false, gestureEnded = false;
+        float value = 0.0f;
+    };
+
+    struct ParamFlushTimer : Timer {
+        Processor& proc;
+        ParamFlushTimer(Processor& p) : proc(p) {}
+        void timerCallback() override { proc.flushParamChanges(); }
+    };
+
+    ParamFlushTimer m_paramFlushTimer{*this};
+    std::atomic_bool m_paramChangesPending{false};
+
+    void paramValueChanged(Listener& listener, int paramIdx, float value);
+    void paramGestureChanged(Listener& listener, int paramIdx, bool gestureIsStarting);
+    static ParamChange takeParamChange(Listener& listener, int paramIdx);
+    void sendParamChange(const ParamChange& change);
+    void flushParamChanges();
 
     ProcessorChain& m_chain;
     int m_chainIdx = -1;
@@ -202,8 +228,9 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     std::vector<std::shared_ptr<AudioPluginInstance>> m_plugins;
     std::vector<std::shared_ptr<ProcessorWindow>> m_windows;
     std::vector<std::unique_ptr<Listener>> m_listners;
-    std::vector<std::unique_ptr<AudioRingBuffer<float>>> m_multiMonoBypassBuffersF;
-    std::vector<std::unique_ptr<AudioRingBuffer<double>>> m_multiMonoBypassBuffersD;
+    // latency compensation delay lines, one per chain output channel
+    std::vector<std::unique_ptr<AudioRingBuffer<float>>> m_bypassBuffersF;
+    std::vector<std::unique_ptr<AudioRingBuffer<double>>> m_bypassBuffersD;
     std::mutex m_pluginMtx;
     std::atomic_int m_activeWindowChannel{0};
     int m_additionalScreenSpace = 0;
@@ -218,8 +245,7 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     int m_extraInChannels = 0;
     int m_extraOutChannels = 0;
     bool m_needsDisabledSidechain = false;
-    AudioRingBuffer<float> m_bypassBufferF;
-    AudioRingBuffer<double> m_bypassBufferD;
+    std::atomic_bool m_userBypassed{false};
     int m_lastKnownLatency = 0;
     Point<int> m_lastPosition = {0, 0};
 
@@ -242,14 +268,35 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     template <typename T>
     bool processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMessages, int& latencySamples);
 
+    // delays the channel by the plugin latency, writing the result back into data
     template <typename T>
-    void processBlockBypassedInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer);
+    static void delayChannel(AudioRingBuffer<T>& ring, T* data, int numSamples) {
+        // a ring without space would make process() loop forever
+        if (ring.getNumSamples() > 1) {
+            T* channels[] = {data};
+            ring.process(channels, numSamples);
+        }
+    }
+
+    // keeps the delay line up to date while the plugin is processing, so bypassing it has no gap and no stale audio
+    template <typename T>
+    static void feedDelay(AudioRingBuffer<T>& ring, T* data, int numSamples) {
+        int chunk = ring.getNumSamples() / 2;
+        if (chunk > 0) {
+            const T* channels[] = {data};
+            for (int offset = 0; offset < numSamples; offset += chunk) {
+                int samples = jmin(chunk, numSamples - offset);
+                ring.write(channels, offset, samples);
+                ring.incReadOffset(samples);
+            }
+        }
+    }
 
     template <typename T>
-    void processBlockBypassedMultiMonoInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer);
+    std::vector<std::unique_ptr<AudioRingBuffer<T>>>& getBypassBuffers();
 
-    void processBlockBypassedMultiMono(AudioBuffer<float>& buffer, int ch);
-    void processBlockBypassedMultiMono(AudioBuffer<double>& buffer, int ch);
+    template <typename T>
+    void processBlockBypassedInternal(AudioBuffer<T>& buffer);
 
     template <typename T>
     std::shared_ptr<ProcessorWindow> getOrCreateEditorWindowInternal(Thread::ThreadID tid, T func,

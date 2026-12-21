@@ -17,6 +17,14 @@ namespace e47 {
 
 class Server;
 
+// Child processes are started with handle inheritance (Windows), an inherited socket would keep the port occupied
+void setNoInherit(StreamingSocket& sock);
+
+int getOwnProcessId();
+
+// Force-exits this child process, if it has not terminated by itself in time, as a hung plugin would keep it forever
+void armExitWatchdog();
+
 class SandboxPeer : public LogTagDelegate {
   public:
     SandboxPeer(Server& server);

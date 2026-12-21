@@ -10,6 +10,7 @@
 #include "App.hpp"
 #include "Server.hpp"
 #include "Defaults.hpp"
+#include "Sandbox.hpp"
 
 namespace e47 {
 
@@ -17,6 +18,8 @@ std::unordered_set<int> ProcessorClient::m_workerPorts;
 std::mutex ProcessorClient::m_workerPortsMtx;
 
 ProcessorClient::~ProcessorClient() {
+    signalThreadShouldExit();
+    waitForThreadToExit(-1);
     {
         std::lock_guard<std::mutex> lock(m_cmdMtx);
         m_sockCmdOut.reset();
@@ -121,6 +124,11 @@ bool ProcessorClient::startSandbox() {
     try {
         std::lock_guard<std::mutex> lock(m_cmdMtx);
 
+        // shutdown() has been called, a new process would stay orphaned
+        if (threadShouldExit()) {
+            return false;
+        }
+
         if (m_process.isRunning()) {
             logln("killing already running sandbox");
             m_process.kill();
@@ -193,7 +201,7 @@ bool ProcessorClient::connectSandbox() {
 
         // let the process come up and bind to the port
         int maxTries = 100;
-        while (!m_sockCmdOut->isConnected() && maxTries-- > 0 && m_process.isRunning()) {
+        while (!m_sockCmdOut->isConnected() && maxTries-- > 0 && m_process.isRunning() && !threadShouldExit()) {
             if (hasUnixDomainSockets) {
                 if (!m_sockCmdOut->connect(socketPath, 100)) {
                     sleep(100);
@@ -224,7 +232,10 @@ bool ProcessorClient::connectSandbox() {
             success = false;
         }
 
-        if (!success) {
+        if (success) {
+            setNoInherit(*m_sockCmdOut);
+            setNoInherit(*m_sockCmdIn);
+        } else {
             m_sockCmdOut.reset();
             m_sockCmdIn.reset();
         }
@@ -248,6 +259,7 @@ bool ProcessorClient::connectSandbox() {
         }
 
         if (success) {
+            setNoInherit(*m_sockAudio);
             m_bytesOutMeter = Metrics::getStatistic<Meter>("SandboxBytesOut");
             m_bytesInMeter = Metrics::getStatistic<Meter>("SandboxBytesIn");
         } else {
@@ -267,6 +279,8 @@ void ProcessorClient::run() {
     MessageFactory msgFactory(this);
 
     bool lastOk = true;
+    int restartDelay = 0;
+    uint32 lastRestart = Time::getMillisecondCounter();
 
     while (!threadShouldExit()) {
         if (!isOk()) {
@@ -276,11 +290,20 @@ void ProcessorClient::run() {
                     onStatusChange(false, m_error);
                 }
             }
-            if (!init()) {
-                return;
+            // back off if the sandbox does not come up or keeps crashing, e.g. a plugin that can't load its state
+            if (Time::getMillisecondCounter() - lastRestart > 60000) {
+                restartDelay = 0;
             }
-            if (!isOk()) {
-                sleepExitAware(1000);
+            if (restartDelay > 0) {
+                logln("restarting sandbox in " << restartDelay / 1000 << "s");
+                sleepExitAware(restartDelay);
+            }
+            restartDelay = jlimit(1000, 60000, restartDelay * 2);
+            if (threadShouldExit()) {
+                break;
+            }
+            lastRestart = Time::getMillisecondCounter();
+            if (!init() || !isOk()) {
                 continue;
             }
             if (m_loaded) {
@@ -302,6 +325,14 @@ void ProcessorClient::run() {
         while (timeout.getMillisecondsLeft() > 0 && !threadShouldExit()) {
             MessageHelper::Error err;
             auto msg = msgFactory.getNextMessage(m_sockCmdIn.get(), &err, 100);
+            if (nullptr == msg && err.code != MessageHelper::E_TIMEOUT) {
+                // the connection is broken, closing it makes isOk() fail and restarts the sandbox
+                std::lock_guard<std::mutex> lock(m_cmdMtx);
+                if (nullptr != m_sockCmdIn) {
+                    m_sockCmdIn->close();
+                }
+                break;
+            }
             if (nullptr != msg) {
                 switch (msg->getType()) {
                     case Key::Type:
@@ -486,6 +517,10 @@ void ProcessorClient::unload() {
 
     std::lock_guard<std::mutex> lock(m_cmdMtx);
 
+    if (nullptr == m_sockCmdOut) {
+        return;
+    }
+
     Message<DelPlugin> msg(this);
     PLD(msg).setNumber(0);
     msg.send(m_sockCmdOut.get());
@@ -563,6 +598,9 @@ void ProcessorClient::setStateInformation(const String& settings) {
     traceScope();
 
     std::lock_guard<std::mutex> lock(m_cmdMtx);
+
+    // used to restore the state after a sandbox crash
+    m_lastSettings = settings;
 
     Message<SetPluginSettings> msg(this);
     PLD(msg).setNumber(0);
@@ -675,7 +713,7 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
         std::lock_guard<std::mutex> lock(m_audioMtx);
         auto& msg = m_audioMsg;
 
-        if (nullptr != m_sockAudio) {
+        if (nullptr != m_sockAudio && m_sockAudio->isConnected()) {
             TimeTrace::addTracePoint("pc_lock");
 
             if (!msg.sendToServer(m_sockAudio.get(), *sendBuffer, midiMessages, posInfo, sendBuffer->getNumChannels(),
@@ -694,8 +732,15 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
             }
 
             TimeTrace::addTracePoint("pc_read");
+
+            m_latency = msg.getLatencySamples();
+            m_audioErrorLogged = false;
         } else {
-            logln("error while sending audio message: no socket");
+            // once, not for every block while the sandbox restarts
+            if (!m_audioErrorLogged) {
+                m_audioErrorLogged = true;
+                logln("error while sending audio message: no connection");
+            }
             return;
         }
     }
@@ -780,11 +825,13 @@ std::vector<Srv::ParameterValue> ProcessorClient::getAllParameterValues() {
     msg.send(m_sockCmdOut.get());
 
     std::vector<Srv::ParameterValue> ret;
-    for (int i = 0; i < (int)m_parameters.size(); i++) {
+    // the sandbox sends the values of all instances (multi-mono)
+    int count = (int)m_parameters.size() * jmax(1, m_lastChannelInstances);
+    for (int i = 0; i < count; i++) {
         Message<ParameterValue> msgVal(this);
         MessageHelper::Error err;
         if (msgVal.read(m_sockCmdOut.get(), &err, 2000)) {
-            ret.push_back({DATA(msgVal)->paramIdx, DATA(msgVal)->value});
+            ret.push_back({DATA(msgVal)->paramIdx, DATA(msgVal)->value, DATA(msgVal)->channel});
         } else {
             logln("getAllParameterValues failed: " << err.toString());
             m_sockCmdOut->close();
@@ -796,6 +843,8 @@ std::vector<Srv::ParameterValue> ProcessorClient::getAllParameterValues() {
 
 void ProcessorClient::setMonoChannels(uint64 channels) {
     std::lock_guard<std::mutex> lock(m_cmdMtx);
+
+    m_lastMonoChannels = channels;
 
     Message<SetMonoChannels> msg(this);
     DATA(msg)->idx = 0;

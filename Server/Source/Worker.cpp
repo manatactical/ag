@@ -6,6 +6,7 @@
  */
 
 #include "Worker.hpp"
+#include "Sandbox.hpp"
 #include "Server.hpp"
 #include "Processor.hpp"
 #include "KeyAndMouse.hpp"
@@ -90,6 +91,7 @@ void Worker::run() {
             if (nullptr == s) {
                 return nullptr;
             }
+            setNoInherit(*s);
             if (m_peerHost.isEmpty() || s->getHostName() == m_peerHost) {
                 return s;
             }
@@ -133,6 +135,8 @@ void Worker::run() {
         m_audio->startRealtimeThread(opts);
     } else {
         logln("failed to establish audio connection");
+        // without audio there is no processor chain, the command handlers can't run
+        return;
     }
 
     // start screen capturing
@@ -510,13 +514,14 @@ void Worker::handleMessage(std::shared_ptr<Message<GetPluginSettings>> msg) {
 
 void Worker::handleMessage(std::shared_ptr<Message<SetPluginSettings>> msg) {
     traceScope();
+    // consume the payload even for an unknown index, to keep the command stream in sync
+    Message<PluginSettings> msgSettings(this);
+    if (!msgSettings.read(m_cmdIn.get())) {
+        logln("failed to read PluginSettings message");
+        m_cmdIn->close();
+        return;
+    }
     if (auto proc = m_audio->getProcessor(pPLD(msg).getNumber())) {
-        Message<PluginSettings> msgSettings(this);
-        if (!msgSettings.read(m_cmdIn.get())) {
-            logln("failed to read PluginSettings message");
-            m_cmdIn->close();
-            return;
-        }
         auto settings = PLD(msgSettings).getString();
         if (settings.length() > 0) {
             proc->setStateInformation(settings);
