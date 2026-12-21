@@ -1,0 +1,154 @@
+diff --git a/modules/juce_audio_processors_headless/format_types/juce_VST3Common.h b/modules/juce_audio_processors_headless/format_types/juce_VST3Common.h
+index 5f80c5d6f..cb2bec2d3 100644
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3Common.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3Common.h
+@@ -1091,7 +1091,7 @@ public:
+     StoredMidiMapping()
+     {
+         for (auto& channel : channels)
+-            channel.resize (Steinberg::Vst::kCountCtrlNumber);
++            channel.resize (Steinberg::Vst::kCountCtrlNumber, Steinberg::Vst::kNoParamId);
+     }
+ 
+     void storeMappings (Steinberg::Vst::IMidiMapping& mapping)
+@@ -1652,6 +1652,12 @@ public:
+             triggerAsyncUpdate();
+     }
+ 
++    void restartLater (int32 newFlags)
++    {
++        flags.fetch_or (newFlags);
++        triggerAsyncUpdate();
++    }
++
+ private:
+     void handleAsyncUpdate() override
+     {
+diff --git a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
+index 0344f737a..6740a4f0c 100644
+--- a/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
++++ b/modules/juce_audio_processors_headless/format_types/juce_VST3PluginFormatImpl.h
+@@ -2276,6 +2276,7 @@ public:
+         // MIDI mappings will always be updated on the main thread, but we need to ensure
+         // that we're not simultaneously reading them on the audio thread.
+         const SpinLock::ScopedLockType processLock (processMutex);
++        const HoldingProcessLock holding (processLockHeld);
+ 
+         if (midiMapping != nullptr)
+             storedMidiMapping.storeMappings (*midiMapping);
+@@ -2324,6 +2325,7 @@ public:
+         MessageManagerLock lock;
+ 
+         const SpinLock::ScopedLockType processLock (processMutex);
++        const HoldingProcessLock holding (processLockHeld);
+ 
+         // Avoid redundantly calling things like setActive, which can be a heavy-duty call for some plugins:
+         if (isActive
+@@ -2392,6 +2394,7 @@ public:
+     void releaseResources() override
+     {
+         const SpinLock::ScopedLockType lock (processMutex);
++        const HoldingProcessLock holding (processLockHeld);
+         deactivate();
+     }
+ 
+@@ -2420,7 +2423,11 @@ public:
+     {
+         jassert (! isUsingDoublePrecision());
+ 
+-        const SpinLock::ScopedLockType processLock (processMutex);
++        const SpinLock::ScopedTryLockType processLock (processMutex);
++
++        // The plug-in is being restarted: leave the buffer as for an inactive plug-in instead of blocking
++        if (! processLock.isLocked())
++            return;
+ 
+         if (isActive && processor != nullptr)
+             processAudio (buffer, midiMessages, Vst::kSample32, false);
+@@ -2430,7 +2437,11 @@ public:
+     {
+         jassert (isUsingDoublePrecision());
+ 
+-        const SpinLock::ScopedLockType processLock (processMutex);
++        const SpinLock::ScopedTryLockType processLock (processMutex);
++
++        // The plug-in is being restarted: leave the buffer as for an inactive plug-in instead of blocking
++        if (! processLock.isLocked())
++            return;
+ 
+         if (isActive && processor != nullptr)
+             processAudio (buffer, midiMessages, Vst::kSample64, false);
+@@ -2440,7 +2451,11 @@ public:
+     {
+         jassert (! isUsingDoublePrecision());
+ 
+-        const SpinLock::ScopedLockType processLock (processMutex);
++        const SpinLock::ScopedTryLockType processLock (processMutex);
++
++        // The plug-in is being restarted: leave the buffer as for an inactive plug-in instead of blocking
++        if (! processLock.isLocked())
++            return;
+ 
+         if (bypassParam != nullptr)
+         {
+@@ -2457,7 +2472,11 @@ public:
+     {
+         jassert (isUsingDoublePrecision());
+ 
+-        const SpinLock::ScopedLockType processLock (processMutex);
++        const SpinLock::ScopedTryLockType processLock (processMutex);
++
++        // The plug-in is being restarted: leave the buffer as for an inactive plug-in instead of blocking
++        if (! processLock.isLocked())
++            return;
+ 
+         if (bypassParam != nullptr)
+         {
+@@ -2531,6 +2550,7 @@ public:
+     bool isBusesLayoutSupported (const BusesLayout& layouts) const override
+     {
+         const SpinLock::ScopedLockType processLock (processMutex);
++        const HoldingProcessLock holding (processLockHeld);
+ 
+         // if the processor is not active, we ask the underlying plug-in if the
+         // layout is actually supported
+@@ -2812,6 +2832,7 @@ public:
+     void reset() override
+     {
+         const SpinLock::ScopedLockType lock (processMutex);
++        const HoldingProcessLock holding (processLockHeld);
+ 
+         if (holder->component != nullptr && processor != nullptr)
+         {
+@@ -3025,6 +3046,16 @@ private:
+     */
+     SpinLock processMutex;
+ 
++    // Set while a function that calls into the plug-in holds processMutex, which is not re-entrant
++    mutable std::atomic<bool> processLockHeld { false };
++
++    struct HoldingProcessLock
++    {
++        explicit HoldingProcessLock (std::atomic<bool>& flagIn) : flag (flagIn) { flag = true; }
++        ~HoldingProcessLock() { flag = false; }
++        std::atomic<bool>& flag;
++    };
++
+     //==============================================================================
+     template <typename Type>
+     static void appendStateFrom (XmlElement& head, VSTComSmartPtr<Type>& object, const String& identifier)
+@@ -3536,6 +3567,14 @@ void VST3HostContextHeadless::restartComponentOnMessageThread (int32 flags)
+         return;
+     }
+ 
++    // Requested by the plug-in from within setActive() and the like: these would lock processMutex again
++    if (constexpr int32 lockingFlags = Vst::kReloadComponent | Vst::kIoChanged | Vst::kMidiCCAssignmentChanged;
++        plugin->processLockHeld && (flags & lockingFlags) != 0)
++    {
++        componentRestarter.restartLater (flags & lockingFlags);
++        flags &= ~lockingFlags;
++    }
++
+     if (hasFlag (flags, Vst::kReloadComponent))
+         plugin->reset();
+ 

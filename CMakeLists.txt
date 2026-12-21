@@ -110,6 +110,9 @@ FetchContent_Declare(JUCE
   UPDATE_DISCONNECTED TRUE
   PATCH_COMMAND ${CMAKE_COMMAND} -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
                 -DPATCH_FILE=${CMAKE_SOURCE_DIR}/cmake/patches/juce-9.0.7-audiogridder.patch
+                -P ${CMAKE_SOURCE_DIR}/cmake/patches/apply.cmake
+        COMMAND ${CMAKE_COMMAND} -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+                -DPATCH_FILE=${CMAKE_SOURCE_DIR}/cmake/patches/juce-9.0.7-vst3-host.patch
                 -P ${CMAKE_SOURCE_DIR}/cmake/patches/apply.cmake)
 FetchContent_MakeAvailable(JUCE)
 
