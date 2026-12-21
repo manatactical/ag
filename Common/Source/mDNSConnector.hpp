@@ -30,7 +30,8 @@ class mDNSConnector : public LogTagDelegate {
     void readQueries(mdns_record_callback_fn callback, void* userData = nullptr);
 
     // client side, send/read queries
-    void sendQuery(const String& service);
+    // Closes sockets that fail to send, returns false if none is left
+    bool sendQuery(const String& service);
     void readResponses(mdns_record_callback_fn callback, void* userData = nullptr);
 
     void close();
@@ -46,10 +47,11 @@ class mDNSConnector : public LogTagDelegate {
 
   private:
     Array<int> m_sockets;
-    bool m_hasIPv4;
-    bool m_hasIPv6;
-    uint32_t m_addr4;
-    uint8_t m_addr6[16];
+    bool m_hasIPv4 = false;
+    bool m_hasIPv6 = false;
+    uint32_t m_addr4 = 0;
+    uint8_t m_addr6[16] = {};
+    Array<uint32_t> m_ifAddrs4;
     void* m_buffer;
     size_t m_bufferSize = 2048;
 

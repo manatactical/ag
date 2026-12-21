@@ -29,6 +29,12 @@ int mDNSConnector::openClientSockets(int maxSockets, int port) {
 
     traceScope();
 
+    m_hasIPv4 = false;
+    m_hasIPv6 = false;
+    m_addr4 = 0;
+    zeromem(m_addr6, sizeof(m_addr6));
+    m_ifAddrs4.clear();
+
 #ifdef JUCE_WINDOWS
     // Make sure windows sockets are initialized
     StreamingSocket dummy;
@@ -73,6 +79,7 @@ int mDNSConnector::openClientSockets(int maxSockets, int port) {
                         first_ipv4 = 0;
                     }
                     m_hasIPv4 = true;
+                    m_ifAddrs4.add(saddr->sin_addr.S_un.S_addr);
                     if (m_sockets.size() < maxSockets) {
                         saddr->sin_port = htons((unsigned short)port);
                         int sock = mdns_socket_open_ipv4(saddr);
@@ -129,12 +136,13 @@ int mDNSConnector::openClientSockets(int maxSockets, int port) {
                     first_ipv4 = 0;
                 }
                 m_hasIPv4 = true;
+                m_ifAddrs4.add(saddr->sin_addr.s_addr);
                 if (m_sockets.size() < maxSockets) {
                     saddr->sin_port = htons(port);
                     int sock = mdns_socket_open_ipv4(saddr);
                     if (sock >= 0) {
                         m_sockets.add(sock);
-                        logln("opened socket " << sock << " for " << ipv4ToString(saddr, sizeof(sockaddr_in)) << " ("
+                        traceln("opened socket " << sock << " for " << ipv4ToString(saddr, sizeof(sockaddr_in)) << " ("
                                                << ifa->ifa_name << ")");
                     }
                 }
@@ -155,7 +163,7 @@ int mDNSConnector::openClientSockets(int maxSockets, int port) {
                     int sock = mdns_socket_open_ipv6(saddr);
                     if (sock >= 0) {
                         m_sockets.add(sock);
-                        logln("opened socket for " << ipv6ToString(saddr, sizeof(sockaddr_in6)) << " (" << ifa->ifa_name
+                        traceln("opened socket for " << ipv6ToString(saddr, sizeof(sockaddr_in6)) << " (" << ifa->ifa_name
                                                    << ")");
                     }
                 }
@@ -194,7 +202,16 @@ int mDNSConnector::openServiceSockets(int maxSockets) {
         int sock = mdns_socket_open_ipv4(&sock_addr);
         if (sock > 0) {
             m_sockets.add(sock);
-            logln("opened socket for " << ipv4ToString(&sock_addr, sizeof(sockaddr_in)));
+            traceln("opened socket for " << ipv4ToString(&sock_addr, sizeof(sockaddr_in)));
+
+            // the socket setup joins the multicast group on the default interface only, errors are expected for that one
+            for (auto addr : m_ifAddrs4) {
+                struct ip_mreq req;
+                memset(&req, 0, sizeof(req));
+                req.imr_multiaddr.s_addr = htonl((((uint32_t)224U) << 24U) | (uint32_t)251U);
+                req.imr_interface.s_addr = addr;
+                setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char*)&req, sizeof(req));
+            }
         }
     }
 
@@ -210,7 +227,7 @@ int mDNSConnector::openServiceSockets(int maxSockets) {
         int sock = mdns_socket_open_ipv6(&sock_addr);
         if (sock > 0) {
             m_sockets.add(sock);
-            logln("opened socket for " << ipv6ToString(&sock_addr, sizeof(sockaddr_in6)));
+            traceln("opened socket for " << ipv6ToString(&sock_addr, sizeof(sockaddr_in6)));
         }
     }
 
@@ -225,7 +242,7 @@ void mDNSConnector::readResponses(mdns_record_callback_fn callback, void* userDa
     readRecords(QUERY, callback, userData);
 }
 
-void mDNSConnector::sendQuery(const String& service) {
+bool mDNSConnector::sendQuery(const String& service) {
     traceScope();
     for (int i = 0; i < m_sockets.size();) {
         int sock = m_sockets[i];
@@ -249,16 +266,23 @@ void mDNSConnector::sendQuery(const String& service) {
                 logln("failed to send query: errno=" << e);
             }
 #endif
+            mdns_socket_close(sock);
             m_sockets.remove(i);
             logln("remaining sockets: " << m_sockets.size());
         } else {
             i++;
         }
     }
+    return !m_sockets.isEmpty();
 }
 
 void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback, void* userData) {
     traceScope();
+    // without sockets select() returns at once on Windows, do not let the caller spin
+    if (m_sockets.isEmpty()) {
+        Thread::sleep(100);
+        return;
+    }
     int nfds = 0;
     fd_set readfs;
     FD_ZERO(&readfs);
@@ -285,6 +309,8 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
             }
             FD_SET(sock, &readfs);
         }
+    } else if (ret < 0) {
+        Thread::sleep(100);
     }
 }
 
@@ -293,6 +319,7 @@ void mDNSConnector::close() {
     for (int sock : m_sockets) {
         mdns_socket_close(sock);
     }
+    m_sockets.clear();
 }
 
 String mDNSConnector::getHostName() {

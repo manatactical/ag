@@ -55,33 +55,35 @@ int queryCallback(int sock, const struct sockaddr* from, size_t addrlen, mdns_en
                   size_t name_length, size_t record_offset, size_t record_length, void* user_data) {
     setLogTagStatic("mdns_querycallback");
     traceScope();
-    if (auto inst = ServiceReceiver::getInstance()) {
-        return inst->handleRecord(sock, from, addrlen, entry, query_id, rtype, rclass, ttl, data, size, name_offset,
-                                  name_length, record_offset, record_length, user_data);
-    }
-    return 0;
+    // not getInstance(), cleanup() joins this thread
+    return static_cast<ServiceReceiver*>(user_data)->handleRecord(sock, from, addrlen, entry, query_id, rtype, rclass,
+                                                                  ttl, data, size, name_offset, name_length,
+                                                                  record_offset, record_length, user_data);
 }
 
 void ServiceReceiver::run() {
     traceScope();
     mDNSConnector connector(this);
-    int num = connector.openClientSockets(32, 0);
-    if (num < 1) {
-        logln("failed to open client socket(s)");
-        return;
-    }
+    bool reopen = true;
+    uint32 lastOpen = 0;
 
     logln("receiver ready");
 
     while (!threadShouldExit()) {
         m_currentResult.clear();
 
-        connector.sendQuery(Defaults::MDNS_SERVICE_NAME);
+        // interfaces come and go (sleep/wake, DHCP, cable): reopen when all sockets failed and every 30s
+        if (reopen || Time::getMillisecondCounter() - lastOpen >= 30000) {
+            connector.close();
+            connector.openClientSockets(32, 0);
+            lastOpen = Time::getMillisecondCounter();
+        }
+        reopen = !connector.sendQuery(Defaults::MDNS_SERVICE_NAME);
 
         // read/store result
         TimeStatistic::Timeout timeout(3000);
         do {
-            connector.readResponses(queryCallback);
+            connector.readResponses(queryCallback, this);
         } while (timeout.getMillisecondsLeft() > 0 && !threadShouldExit());
 
         struct SortSrvByName {
@@ -179,7 +181,7 @@ bool ServiceReceiver::updateServers() {
     }
 
     for (auto it = m_lastReachableChecks.begin(); it != m_lastReachableChecks.end();) {
-        if (it->second + 30000 > now) {
+        if (it->second + 30000 < now) {
             it = m_lastReachableChecks.erase(it);
         } else {
             it++;
@@ -280,14 +282,20 @@ std::shared_ptr<ServiceReceiver> ServiceReceiver::getInstance() {
 }
 
 void ServiceReceiver::cleanup(uint64 id) {
-    std::lock_guard<std::mutex> lock(m_instMtx);
-    if (nullptr != m_inst) {
-        m_inst->m_updateFn.remove(id);
-        m_instRefCount--;
-        if (m_instRefCount == 0) {
-            m_inst->signalThreadShouldExit();
-            m_inst.reset();
+    std::shared_ptr<ServiceReceiver> last;
+    {
+        std::lock_guard<std::mutex> lock(m_instMtx);
+        if (nullptr != m_inst) {
+            m_inst->m_updateFn.remove(id);
+            m_instRefCount--;
+            if (m_instRefCount == 0) {
+                last = std::move(m_inst);
+            }
         }
+    }
+    // join without the lock, and here rather than in whatever thread drops the last reference
+    if (nullptr != last) {
+        last->stopThread(5000);
     }
 }
 

@@ -24,7 +24,7 @@ class ServiceReceiver : public Thread, public LogTag {
     ServiceReceiver() : Thread("ServiceReceiver"), LogTag("mdns") { startThread(); }
     ~ServiceReceiver() override {
         logln("stopping receiver");
-        stopThread(1500);
+        stopThread(5000);
     }
 
     void run() override;

@@ -23,6 +23,7 @@
 #include "Plugin/AudioMessageTest.hpp"
 #include "Plugin/AudioMidiBufferTest.hpp"
 #include "Plugin/MdnsTest.hpp"
+#include "Plugin/ServerInfoTest.hpp"
 #endif
 
 namespace e47 {
