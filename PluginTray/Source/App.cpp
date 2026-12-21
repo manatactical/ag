@@ -43,8 +43,8 @@ void App::initialise(const String& /*commandLineParameters*/) {
 
 void App::shutdown() {
     m_srv.stop();
-    Logger::cleanup();
     ServiceReceiver::cleanup(0);
+    Logger::cleanup();
     Sentry::cleanup();
 }
 
@@ -84,7 +84,7 @@ void App::getPopupMenu(PopupMenu& menu, bool withShowMonitorOption) {
     std::map<String, PopupMenu> serverMenus;
     bool hasUnloaded = false;
     for (auto& c : m_srv.getConnections()) {
-        String srv = getServerString(c);
+        String srv = getServerString(c.get());
         String name = c->status.name;
         if (name.isEmpty()) {
             name = "Unnamed";
@@ -352,7 +352,7 @@ void App::sendRecents(const String& srv, Connection* target) {
             }
         } else {
             for (auto& c : m_srv.getConnections()) {
-                if (srv == App::getServerString(c)) {
+                if (srv == App::getServerString(c.get())) {
                     c->sendMessage(msgOut);
                 }
             }

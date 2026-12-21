@@ -78,7 +78,6 @@ void PluginMonitorWindow::mouseUp(const MouseEvent& event) {
     }
     if (event.mods.isLeftButtonDown()) {
         setVisible(false);
-        m_mon->hideWindow();
         for (auto& c : m_app->getServer().getConnections()) {
             // ignore chains that have already triggered the mon to come up and did not change their status
             if (!c->status.connected) {
@@ -88,6 +87,7 @@ void PluginMonitorWindow::mouseUp(const MouseEvent& event) {
                 c->status.loadedPluginsOkMonTriggered = true;
             }
         }
+        m_mon->hideWindow();  // deletes this, must be last
     } else {
         PopupMenu menu;
         m_app->getPopupMenu(menu, false);
