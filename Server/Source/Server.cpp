@@ -781,7 +781,7 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
                     if (pipe.read(&hdr, sizeof(hdr), 100) == sizeof(hdr)) {
                         switch (hdr.type) {
                             case ScanPipeHdr::LOAD_START:
-                                loadTimeout = std::make_unique<TimeStatistic::Timeout>(5000);
+                                loadTimeout = std::make_unique<TimeStatistic::Timeout>(15000);
                                 break;
                             case ScanPipeHdr::LOAD_FINISHED:
                                 loadTimeout.reset();
@@ -817,9 +817,20 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
         do {
             secondsLeft = secondsPerPlugin;
 
-            while (secondsLeft > 0) {
+            while (secondsLeft > 0 && !threadShouldExit()) {
                 proc.waitForProcessToFinish(1000);
                 secondsLeft--;
+            }
+
+            if (threadShouldExit()) {
+                logln("aborting scan of '" << name << "'");
+                proc.kill();
+                // the plugin did not fail, so it must not end up being blacklisted
+                for (auto& file : {Defaults::ScanError, Defaults::ScanLayoutError, Defaults::ConfigDeadMan}) {
+                    File(Defaults::getConfigFileName(file, {{"id", String(srvId)}})).deleteFile();
+                }
+                getApp()->disableCancelScan(srvId);
+                return;
             }
 
             finished = !proc.isRunning();
@@ -956,7 +967,7 @@ void Server::scanForPlugins(const std::vector<String>& include) {
         fileOrIds.addArray(fmt->searchPathsForPlugins(searchPaths, true));
     }
 
-    for (int idx = 0; idx < fileOrIds.size(); idx++) {
+    for (int idx = 0; idx < fileOrIds.size() && !threadShouldExit(); idx++) {
         auto& fileOrId = fileOrIds.getReference(idx);
         auto pluginDesc = m_pluginList.getTypeForFile(fileOrId);
         auto name = getPluginName(fileOrId, pluginDesc.get(), false);
@@ -1029,6 +1040,12 @@ void Server::scanForPlugins(const std::vector<String>& include) {
             sleep(50);
         }
         processScanResults(t.id, newBlacklistedPlugins);
+    }
+
+    if (threadShouldExit()) {
+        // keep the exclude list, not all plugins have been visited
+        logln("scan for plugins aborted.");
+        return;
     }
 
     m_pluginList.sort(KnownPluginList::sortAlphabetically, true);
