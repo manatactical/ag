@@ -33,12 +33,12 @@ bool parseInfoRecord(const String& info, int& id, String& uuid, float& load, boo
         if (!j.is_object()) {
             return false;
         }
-        // get<T>() throws on a type mismatch, only assign once all fields are valid
-        auto newId = jsonGetValue(j, "ID", 0);
-        auto newUuid = jsonGetValue(j, "UUID", String());
-        auto newLoad = jsonGetValue(j, "LOAD", 0.0f);
-        auto newLocalMode = jsonGetValue(j, "LM", false);
-        auto newVersion = jsonGetValue(j, "V", String("unknown"));
+        // value() throws on a type mismatch, only assign once all fields are valid
+        auto newId = j.value("ID", 0);
+        String newUuid = j.value("UUID", std::string());
+        auto newLoad = j.value("LOAD", 0.0f);
+        auto newLocalMode = j.value("LM", false);
+        String newVersion = j.value("V", std::string("unknown"));
         id = newId;
         uuid = newUuid;
         load = newLoad;
