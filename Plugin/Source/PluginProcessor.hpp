@@ -46,7 +46,10 @@ class WrapperTypeReaderAudioProcessor : public AudioProcessor {
     void setStateInformation(const void*, int) override {}
 };
 
-class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::Listener, public LogTagDelegate {
+class PluginProcessor : public AudioProcessor,
+                        public AudioProcessorParameter::Listener,
+                        public LogTagDelegate,
+                        private Timer {
   public:
     PluginProcessor(WrapperType wt);
     ~PluginProcessor() override;
@@ -471,6 +474,9 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         int m_paramIdx = 0;
         int m_slotId = 0;
         std::atomic<float> m_value{0.0f};
+        // set by the audio thread, picked up by flushParameterValues() (values are normalized, -1 means none)
+        std::atomic<float> m_pending{-1.0f};
+        std::atomic_bool m_editorDirty{false};
 
         const LoadedPlugin& getPlugin() const { return m_proc.getLoadedPluginNoLock(m_idx); }
         LoadedPlugin& getPlugin() { return m_proc.getLoadedPluginNoLock(m_idx); }
@@ -489,6 +495,8 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
             m_channel = 0;
             m_paramIdx = 0;
             m_value = 0.0f;
+            m_pending = -1.0f;
+            m_editorDirty = false;
         }
 
         ENABLE_ASYNC_FUNCTORS();
@@ -557,6 +565,9 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     AudioRingBuffer<float> m_bypassBufferF;
     AudioRingBuffer<double> m_bypassBufferD;
     std::mutex m_bypassBufferMtx;
+    std::mutex m_paramFlushMtx;
+    std::atomic_bool m_paramsPending{false};
+    bool m_offlineWaitFailed = false;  // audio thread only
     std::atomic_bool m_streamStale{false};  // audio was held back, see AudioStreamer::muteBuffered()
     AudioBuffer<float> m_sendTmpBufferF;
     AudioBuffer<double> m_sendTmpBufferD;
@@ -665,6 +676,12 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     template <typename T>
     void processBlockInternal(AudioBuffer<T>& buf, MidiBuffer& midi);
+
+    // Sends the values set by the host. Never called on a realtime audio thread.
+    void flushParameterValues();
+    // Offline rendering only: blocks until the chain is loaded on the server, bounded by the load timeouts
+    void waitForChain();
+    void timerCallback() override;
 
     template <typename T>
     void processBlockBypassedInternal(AudioBuffer<T>& buf, AudioRingBuffer<T>& bypassBuffer);

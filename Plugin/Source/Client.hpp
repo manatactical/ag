@@ -149,6 +149,9 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     // Calculates the read timeout based on the blocksize and sample rate to make sure the plugin responds fast enough
     // for processing the audio in realtime, even if it has to drop samples
     std::atomic_bool LIVE_MODE{false};
+    std::atomic_bool NON_REALTIME{false};  // the host renders offline
+    // blocks are only dropped to keep up with a realtime host
+    bool isLive() const { return LIVE_MODE && !NON_REALTIME; }
 
     void run() override;
 

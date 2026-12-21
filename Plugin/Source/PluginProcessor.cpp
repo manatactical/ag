@@ -176,12 +176,15 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
     localTimeStat->setAggregate(false);
     localTimeStat->setShowLog(false);
     m_processingDurationLocal.setTimeStatistic(localTimeStat);
+
+    startTimer(10);
 }
 
 PluginProcessor::~PluginProcessor() {
     traceScope();
     stopAsyncFunctors();
     runOnMsgThreadSync([this] {
+        stopTimer();
         if (auto* e = (PluginEditor*)getActiveEditor()) {
             e->setShouldExit();
         }
@@ -607,6 +610,11 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
                                                 << ", clientOk=" << (int)m_client->isReadyLockFree()
                                                 << ", pluginsOk=" << (int)m_loadedPluginsOk);
 
+    m_client->NON_REALTIME = isNonRealtime();
+    if (isNonRealtime()) {
+        waitForChain();
+    }
+
     if (m_bypassWhenNotConnected &&
         (!m_client->isReadyLockFree() || !m_loadedPluginsOk || getNumOfLoadedPlugins() == 0)) {
         processBlockBypassed(buffer, midiMessages);
@@ -736,6 +744,11 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 
                     if (m_streamStale.exchange(false)) {
                         streamer->muteBuffered();
+                    }
+
+                    // offline the values have to be on their way before the block they belong to
+                    if (isNonRealtime() && m_paramsPending) {
+                        flushParameterValues();
                     }
 
                     bool sendOk = streamer->send(*sendBuffer, midiMessages, posInfo);
@@ -1782,18 +1795,32 @@ void PluginProcessor::updatePluginStatus(int idx, bool ok, const String& err) {
     });
 }
 
-void PluginProcessor::parameterValueChanged(int parameterIndex, float newValue) {
+void PluginProcessor::parameterValueChanged(int parameterIndex, float /* newValue */) {
     traceScope();
-    // update generic editor
-    if (auto* e = dynamic_cast<PluginEditor*>(getActiveEditor())) {
-        auto* pparam = dynamic_cast<Parameter*>(getParameters()[parameterIndex]);
+    // hosts call this on the audio thread, the generic editor is updated from the timer
+    if (auto* pparam = dynamic_cast<Parameter*>(getParameters()[parameterIndex])) {
+        pparam->m_editorDirty = true;
+    }
+}
+
+void PluginProcessor::timerCallback() {
+    if (m_paramsPending) {
+        flushParameterValues();
+    }
+
+    auto* e = dynamic_cast<PluginEditor*>(getActiveEditor());
+    for (auto* p : getParameters()) {
+        auto* pparam = dynamic_cast<Parameter*>(p);
+        if (nullptr == pparam || !pparam->m_editorDirty.exchange(false) || nullptr == e) {
+            continue;
+        }
         bool updated = false;
         {
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
             auto& plugin = getLoadedPluginNoLock(m_activePlugin);
-            if (nullptr != pparam && m_activePlugin == pparam->m_idx && plugin.activeChannel == pparam->m_channel) {
+            if (m_activePlugin == pparam->m_idx && plugin.activeChannel == pparam->m_channel) {
                 if (auto* param = pparam->findParam()) {
-                    param->currentValue = newValue;
+                    param->currentValue = pparam->m_value;
                     updated = true;
                 }
             }
@@ -1801,6 +1828,52 @@ void PluginProcessor::parameterValueChanged(int parameterIndex, float newValue) 
         if (updated) {
             e->updateParamValue(pparam->m_paramIdx);
         }
+    }
+}
+
+void PluginProcessor::flushParameterValues() {
+    traceScope();
+    std::lock_guard<std::mutex> lock(m_paramFlushMtx);
+    // not connected: the values stay pending and are sent once the chain is back
+    if (!m_client->isReadyLockFree() || !m_loadedPluginsOk) {
+        return;
+    }
+    m_paramsPending = false;
+    for (auto* p : getParameters()) {
+        if (auto* param = dynamic_cast<Parameter*>(p)) {
+            float value = param->m_pending.exchange(-1.0f);
+            if (value >= 0.0f) {
+                m_client->setParameterValue(param->m_idx, param->m_channel, param->m_paramIdx, value);
+            }
+        }
+    }
+}
+
+void PluginProcessor::waitForChain() {
+    auto isLoaded = [this] {
+        return m_client->isReadyLockFree() && !m_client->isReconnectPending() && m_loadedPluginsOk;
+    };
+
+    if (isLoaded()) {
+        m_offlineWaitFailed = false;
+        return;
+    }
+
+    // after one timeout don't stall every following block
+    if (m_offlineWaitFailed || !m_prepared || !m_client->getServer().isValid()) {
+        return;
+    }
+
+    logln("offline rendering: waiting for the plugin chain");
+    auto timeout = (uint32)m_client->LOAD_PLUGIN_TIMEOUT * (uint32)(1 + getNumOfLoadedPlugins());
+    auto start = Time::getMillisecondCounter();
+    while (!isLoaded() && Time::getMillisecondCounter() - start < timeout) {
+        Thread::sleep(10);
+    }
+
+    m_offlineWaitFailed = !isLoaded();
+    if (m_offlineWaitFailed) {
+        logln("error: offline rendering: the plugin chain did not load in time");
     }
 }
 
@@ -1951,11 +2024,10 @@ float PluginProcessor::Parameter::getValue() const {
 void PluginProcessor::Parameter::setValue(float newValue) {
     traceScope();
     m_value = newValue;
+    // hosts call this on the audio thread: no network, allocation or message posting here
     if (m_idx > -1 && m_idx < m_proc.getNumOfLoadedPlugins() && m_paramIdx > -1) {
-        runOnMsgThreadAsync([this, newValue] {
-            traceScope();
-            m_proc.getClient().setParameterValue(m_idx, m_channel, m_paramIdx, newValue);
-        });
+        m_pending = newValue;
+        m_proc.m_paramsPending = true;
     }
 }
 

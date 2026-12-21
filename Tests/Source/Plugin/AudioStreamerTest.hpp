@@ -138,6 +138,17 @@ class AudioStreamerTest : public UnitTest {
 
         proc.prepareToPlay(sampleRate, blockSize);
 
+        beginTest("Offline rendering waits for the chain");
+        {
+            // no samples, nothing is sent, the block only has to wait
+            AudioBuffer<float> empty(2, 0);
+            MidiBuffer midi;
+            proc.setNonRealtime(true);
+            proc.processBlock(empty, midi);
+            expect(proc.getClient().isReadyLockFree(), "processBlock returned before the client was ready");
+            proc.setNonRealtime(false);
+        }
+
         int max = 15;
         while (!proc.getClient().isReadyLockFree() && max-- > 0) {
             Thread::sleep(1000);

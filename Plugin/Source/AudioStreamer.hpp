@@ -171,7 +171,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         TimeTrace::addTracePoint("as_prep");
 
         if (m_numBuffers > 0) {
-            if ((m_client->LIVE_MODE && m_writeQ.read_available() > (size_t)m_numBuffers) ||
+            if ((m_client->isLive() && m_writeQ.read_available() > (size_t)m_numBuffers) ||
                 m_writeQ.read_available() > m_queueHighWaterMark) {
                 logln("error: " << getInstanceString() << ": write queue full, dropping samples");
                 m_readErrors++;
@@ -231,7 +231,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 TimeTrace::addTracePoint("as_notify");
             }
         } else {
-            if (m_client->LIVE_MODE && m_ioThreadBusy) {
+            if (m_client->isLive() && m_ioThreadBusy) {
                 logln("error: " << getInstanceString() << ": io thread busy, dropping samples");
                 m_readErrors++;
                 buffer.clear();
@@ -359,7 +359,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             setSizeReuse(m_readBuffer.audio, buffer.getNumChannels(), buffer.getNumSamples());
             m_readBuffer.midi.clear();
 
-            if (m_client->LIVE_MODE) {
+            if (m_client->isLive()) {
                 if (m_ioThreadBusy) {
                     traceln("io thread busy");
                     m_readErrors++;
@@ -677,7 +677,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                                       << ": read queue empty, waiting for data, try to increase the buffer");
                 }
                 if (!m_error && !threadShouldExit()) {
-                    int timeout = m_client->LIVE_MODE ? m_readTimeoutMs : 1000;
+                    int timeout = m_client->NON_REALTIME ? 10000 : m_client->LIVE_MODE ? m_readTimeoutMs : 1000;
                     std::unique_lock<std::mutex> lock(m_readMtx);
                     return m_readCv.wait_for(lock, std::chrono::milliseconds(timeout),
                                              [this] { return m_readQ.read_available() > 0 || threadShouldExit(); });
