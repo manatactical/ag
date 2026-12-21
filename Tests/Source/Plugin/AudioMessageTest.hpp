@@ -282,12 +282,30 @@ class AudioMessageTest : public UnitTest {
         expectEquals(midiOut.getNumEvents(), 2);
         compareMidi(midiIn, midiOut);
 
+        // no channel data from the client: the buffer must not keep the last block
+        FloatVectorOperations::fill(outF.getWritePointer(1), 1.0f, 64);
+
         // outside of the block
         midiIn.clear();
         midiIn.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 64);
         expect(tx.sendToServer(&a, in, midiIn, pos, 2, 64, &e, bytes), "send");
         expect(rx.readFromClient(&b, outF, outD, midiOut, posOut, &e, bytes, traceId), "read");
         expectEquals(midiOut.getNumEvents(), 0);
+        expectEquals(outF.getMagnitude(0, 64), 0.0f);
+    }
+
+    void checkStringPayloads() {
+        for (auto& s : {String(), String("abc"), String::fromUTF8("Fl\xc3\xb6te \xe2\x82\xac \xf0\x9f\x8e\xb9")}) {
+            StringPayload p(0);
+            p.setString(s);
+            expect(p.isValid());
+            expectEquals(p.getString(), s);
+
+            Result r;
+            r.setResult(1, s);
+            expect(r.isValid());
+            expectEquals(r.getString(), s);
+        }
     }
 
     // a request delivered in two partial writes
@@ -343,6 +361,9 @@ class AudioMessageTest : public UnitTest {
 
         beginTest("midi without audio");
         checkMidiOnly(a, *b);
+
+        beginTest("string payloads");
+        checkStringPayloads();
 
         beginTest("wire layout");
         std::vector<char> frame = checkRequest<float>(a, *b, true);

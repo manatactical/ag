@@ -101,6 +101,7 @@ bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds
                     traceln("read failed: E_SYSCALL");
                     return false;
                 }
+                len = 0;
             } else if (len == 0) {
                 MessageHelper::seterr(e, MessageHelper::E_DATA);
                 traceln("failed: E_DATA");

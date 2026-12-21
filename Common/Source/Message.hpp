@@ -366,10 +366,13 @@ class AudioMessage : public LogTagDelegate {
             if (m_reqHeader.isDouble) {
                 bufferD.setSize(jmax(m_reqHeader.channels, m_reqHeader.channelsRequested),
                                 jmax(m_reqHeader.samples, m_reqHeader.samplesRequested), false, true);
+                bufferD.clear();
             } else {
                 bufferF.setSize(jmax(m_reqHeader.channels, m_reqHeader.channelsRequested),
                                 jmax(m_reqHeader.samples, m_reqHeader.samplesRequested), false, true);
+                bufferF.clear();
             }
+            // Cleared, as channels without client data would repeat the last block if no plugin writes to them
 
             // Read the channel data from the client, if any. Without midi events the position info follows
             // directly, so get it with the same call.
@@ -571,14 +574,15 @@ class StringPayload : public Payload {
     StringPayload(int type) : Payload(type, sizeof(int)) { realignInternal(); }
 
     void setString(const String& s) {
-        setSize((int)sizeof(int) + s.length());
-        *size = s.length();
-        memcpy(str, s.getCharPointer(), (size_t)s.length());
+        int len = (int)s.getNumBytesAsUTF8();
+        setSize((int)sizeof(int) + len);
+        *size = len;
+        memcpy(str, s.toRawUTF8(), (size_t)len);
     }
 
     String getString() const {
         if (nullptr != str && nullptr != size && *size > 0) {
-            return String(str, static_cast<size_t>(*size));
+            return String::fromUTF8(str, *size);
         }
         return {};
     }
@@ -687,14 +691,15 @@ class Result : public Payload {
     Result() : Payload(Type) { realignInternal(); }
 
     void setResult(int rc, const String& s) {
-        setSize(static_cast<int>(sizeof(hdr_t)) + s.length());
+        int len = (int)s.getNumBytesAsUTF8();
+        setSize(static_cast<int>(sizeof(hdr_t)) + len);
         hdr->rc = rc;
-        hdr->size = s.length();
-        memcpy(str, s.getCharPointer(), (size_t)s.length());
+        hdr->size = len;
+        memcpy(str, s.toRawUTF8(), (size_t)len);
     }
 
     int getReturnCode() const { return hdr->rc; }
-    String getString() const { return String(str, (size_t)hdr->size); }
+    String getString() const { return String::fromUTF8(str, hdr->size); }
 
     virtual void realign() override { realignInternal(); }
     virtual bool isValid() const override {
