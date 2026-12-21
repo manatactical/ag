@@ -135,11 +135,12 @@ class App : public JUCEApplication, public LogTag {
 
         void checkConnections();
 
-        const Array<Connection*> getConnections() {
-            Array<Connection*> ret;
+        // shared ownership, the popup menu outlives checkConnections() removing a connection
+        const Array<std::shared_ptr<Connection>> getConnections() {
+            Array<std::shared_ptr<Connection>> ret;
             for (auto& c : m_connections) {
                 if (c->initialized) {
-                    ret.add(c.get());
+                    ret.add(c);
                 }
             }
             return ret;

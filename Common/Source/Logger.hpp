@@ -58,6 +58,8 @@ class Logger : public Thread {
 
     static std::shared_ptr<Logger> m_inst;
     static std::mutex m_instMtx;
+    // guards reading and writing m_inst only, m_instMtx is held while code runs that logs
+    static std::mutex m_instPtrMtx;
     static size_t m_instRefCount;
 
     static std::atomic_bool m_enabled;

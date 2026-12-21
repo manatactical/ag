@@ -19,6 +19,7 @@ namespace e47 {
 
 std::shared_ptr<Logger> Logger::m_inst;
 std::mutex Logger::m_instMtx;
+std::mutex Logger::m_instPtrMtx;
 size_t Logger::m_instRefCount = 0;
 
 std::atomic_bool Logger::m_enabled{true};
@@ -120,8 +121,12 @@ void Logger::initialize(const String& appName, const String& filePrefix, const S
     {
         std::lock_guard<std::mutex> lock(m_instMtx);
         if (nullptr == m_inst) {
-            m_inst = std::make_shared<Logger>(appName, filePrefix, linkLatest);
-            m_inst->m_logDirectly = logDirectly;
+            auto inst = std::make_shared<Logger>(appName, filePrefix, linkLatest);
+            inst->m_logDirectly = logDirectly;
+            {
+                std::lock_guard<std::mutex> ptrLock(m_instPtrMtx);
+                m_inst = std::move(inst);
+            }
             checkConfig = true;
         }
         m_instRefCount++;
@@ -132,7 +137,10 @@ void Logger::initialize(const String& appName, const String& filePrefix, const S
     }
 }
 
-std::shared_ptr<Logger> Logger::getInstance() { return m_inst; }
+std::shared_ptr<Logger> Logger::getInstance() {
+    std::lock_guard<std::mutex> lock(m_instPtrMtx);
+    return m_inst;
+}
 
 void Logger::deleteFileAtFinish() {
     std::lock_guard<std::mutex> lock(m_instMtx);
@@ -150,7 +158,11 @@ void Logger::cleanup() {
                 m_inst->signalThreadShouldExit();
                 m_inst->logToQueue("");
             }
-            m_inst.reset();
+            std::shared_ptr<Logger> last;
+            {
+                std::lock_guard<std::mutex> ptrLock(m_instPtrMtx);
+                last = std::move(m_inst);
+            }
         }
     }
 }

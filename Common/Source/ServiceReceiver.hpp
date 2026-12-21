@@ -16,12 +16,15 @@
 
 namespace e47 {
 
+// Parses the JSON of the server's INFO TXT record. Network input: returns false and changes nothing if it is invalid.
+bool parseInfoRecord(const String& info, int& id, String& uuid, float& load, bool& localMode, String& version);
+
 class ServiceReceiver : public Thread, public LogTag {
   public:
     ServiceReceiver() : Thread("ServiceReceiver"), LogTag("mdns") { startThread(); }
     ~ServiceReceiver() override {
         logln("stopping receiver");
-        stopThread(1500);
+        stopThread(5000);
     }
 
     void run() override;

@@ -29,6 +29,9 @@
 #include "Common/SpscQueueTest.hpp"
 #include "Plugin/KeyAndMouseTest.hpp"
 #include "Plugin/ImageReaderTest.hpp"
+#include "Plugin/MdnsTest.hpp"
+#include "Plugin/ServerInfoTest.hpp"
+#include "Plugin/MetricsTest.hpp"
 #endif
 
 namespace e47 {

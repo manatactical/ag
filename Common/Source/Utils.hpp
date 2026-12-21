@@ -13,6 +13,7 @@
 #endif
 
 #include "Logger.hpp"
+#include "json.hpp"
 
 #include <chrono>
 
@@ -90,7 +91,26 @@ class ServerInfo {
         refresh();
     }
 
+    // Takes the output of serialize(), "host", "host:id" or the colon separated format of older versions
     ServerInfo(const String& s) {
+        if (s.startsWithChar('{')) {
+            try {
+                auto j = nlohmann::json::parse(s.toStdString());
+                String host = j.at("host").get<std::string>();
+                int id = j.at("id").get<int>();
+                m_name = j.value("name", std::string());
+                m_version = j.value("version", std::string());
+                m_isIpv6 = j.value("ipv6", false);
+                m_localMode = j.value("localMode", false);
+                m_uuid = String(j.value("uuid", std::string()));
+                m_host = host;
+                m_id = id;
+            } catch (const nlohmann::json::exception&) {
+                // stays invalid
+            }
+            refresh();
+            return;
+        }
         auto hostParts = StringArray::fromTokens(s, ":", "");
         if (hostParts.size() > 1) {
             m_host = hostParts[0];
@@ -223,10 +243,16 @@ class ServerInfo {
     }
 
     String serialize() const {
-        String ret = m_host;
-        ret << ":" << m_id << ":" << m_name << ":" << m_version << ":" << (int)m_isIpv6 << ":" << (int)m_localMode
-            << ":" << m_uuid.toDashedString();
-        return ret;
+        // JSON, because IPv6 addresses and server names can contain any separator
+        nlohmann::json j;
+        j["host"] = m_host.toStdString();
+        j["id"] = m_id;
+        j["name"] = m_name.toStdString();
+        j["version"] = m_version.toStdString();
+        j["ipv6"] = m_isIpv6;
+        j["localMode"] = m_localMode;
+        j["uuid"] = m_uuid.toDashedString().toStdString();
+        return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     }
 
     Time getUpdated() const { return m_updated; }
@@ -346,7 +372,6 @@ inline bool msgThreadExistsAndNotLocked() {
 }  // namespace e47
 
 #include "Tracer.hpp"
-#include "json.hpp"
 
 using json = nlohmann::json;
 
@@ -624,7 +649,7 @@ inline String serializeLayout(const AudioProcessor::BusesLayout& l, bool withInp
     if (withOutputs) {
         j["outputBuses"] = audioChannelSetsToJson(l.outputBuses);
     }
-    return j.dump();
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 inline AudioProcessor::BusesLayout deserializeLayout(const String& s) {

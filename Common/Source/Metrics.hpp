@@ -247,11 +247,7 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     };
 
     TimeStatistic(size_t numOfBins = 10, double binSize = 2 /* ms */)
-        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize) {
-        // update() runs on audio threads, don't grow the vectors there for the first blocks
-        m_times[0].reserve(1024);
-        m_times[1].reserve(1024);
-    }
+        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize) {}
     ~TimeStatistic() override {}
 
     void update(double t);
@@ -284,9 +280,15 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     }
 
   private:
-    std::vector<double> m_times[2];
-    std::mutex m_timesMtx;
-    uint8 m_timesIdx = 0;
+    // update() runs on the audio threads of all plugin instances, so no lock and no allocation: two rings, one being
+    // written while the other one is aggregated. A write racing with the switch only skews a single sample.
+    // shortcut: a histogram covers the last 8192 times of its 10s (~8 instances at 48kHz/512), raise if it has to
+    // cover all of them
+    static constexpr size_t TIMES_CAPACITY = 8192;
+    std::vector<std::atomic<float>> m_times[2]{std::vector<std::atomic<float>>(TIMES_CAPACITY),
+                                               std::vector<std::atomic<float>>(TIMES_CAPACITY)};
+    std::atomic<size_t> m_timesCount[2]{};
+    std::atomic<size_t> m_timesIdx{0};
     std::vector<Histogram> m_1minValues;
     std::mutex m_1minValuesMtx;
     // lock free ring, written by audio threads; a stale or mixed read only skews a 32 sample average

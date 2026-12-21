@@ -80,17 +80,23 @@ void ServiceResponder::cleanup() {
 
 void ServiceResponder::run() {
     traceScope();
-    int num = m_connector.openServiceSockets(32);
-    if (num <= 0) {
-        logln("failed to open client socket(s)");
-        return;
-    }
+    int num = -1;
+    uint32 lastOpen = 0;
 
-    logln("opened " << num << " socket(s)");
     logln("service: " << Defaults::MDNS_SERVICE_NAME);
     logln("hostname: " << m_hostname);
 
     while (!threadShouldExit()) {
+        // the server can start before the network is up, and memberships only cover the interfaces present at join time
+        if (num < 0 || Time::getMillisecondCounter() - lastOpen >= 30000) {
+            m_connector.close();
+            int opened = m_connector.openServiceSockets(32);
+            if (opened != num) {
+                logln("opened " << opened << " socket(s)");
+                num = opened;
+            }
+            lastOpen = Time::getMillisecondCounter();
+        }
         m_connector.readQueries(serviceCallback);
     }
 

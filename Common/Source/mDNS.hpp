@@ -151,10 +151,6 @@ size_t mdns_socket_listen(int sock, void* buffer, size_t capacity, mdns_record_c
 //  0 on success, or <0 if error.
 int mdns_discovery_send(int sock);
 
-//! Recieve unicast responses to a DNS-SD sent with mdns_discovery_send. Any data will be piped to
-//  the given callback for parsing. Returns the number of responses parsed.
-size_t mdns_discovery_recv(int sock, void* buffer, size_t capacity, mdns_record_callback_fn callback, void* user_data);
-
 //! Send a unicast DNS-SD answer with a single record to the given address. Returns 0 if success,
 //  or <0 if error.
 int mdns_discovery_answer(int sock, const void* address, size_t address_size, void* buffer, size_t capacity,
