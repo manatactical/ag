@@ -47,6 +47,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             buf.samplesRequested = clnt->getSamplesPerBlock();
             buf.audio.setSize(clnt->getChannelsIn(), clnt->getSamplesPerBlock());
             buf.audio.clear();
+            buf.workingSamples = buf.audio.getNumSamples();
             m_readQ.push(std::move(buf));
         }
         m_readBuffer.audio.clear();
@@ -59,13 +60,17 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     ~AudioStreamer() {
         traceScope();
         logln("audio streamer cleaning up");
-        signalThreadShouldExit();
-        if (m_queueSize > 0) {
-            notifyWrite();
-            notifyRead();
-        }
+        stop();
         waitForThreadAndLog(getLogTagSource(), this);
         logln("audio streamer cleanup done");
+    }
+
+    // Wakes both the streamer thread and an audio thread waiting for data
+    void stop() {
+        signalThreadShouldExit();
+        notifyWrite();
+        notifyRead();
+        m_ioDataReady.signal();
     }
 
     bool isOk() {
@@ -127,8 +132,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                         notifyRead();
                     }
                 }
+                logWarnings();
                 waitWrite();
             } else {
+                logWarnings();
                 if (waitRead()) {
                     m_ioThreadBusy = true;
                     MessageHelper::Error err;
@@ -173,7 +180,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         if (m_numBuffers > 0) {
             if ((m_client->isLive() && m_writeQ.read_available() > (size_t)m_numBuffers) ||
                 m_writeQ.read_available() > m_queueHighWaterMark) {
-                logln("error: " << getInstanceString() << ": write queue full, dropping samples");
+                m_warnDropped++;
                 m_readErrors++;
                 // add a skip reqord to the queue
                 AudioMidiBuffer buf;
@@ -232,7 +239,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             }
         } else {
             if (m_client->isLive() && m_ioThreadBusy) {
-                logln("error: " << getInstanceString() << ": io thread busy, dropping samples");
+                m_warnDropped++;
                 m_readErrors++;
                 buffer.clear();
                 return false;
@@ -300,7 +307,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 if (!waitRead()) {
                     m_dropSamples += buffer.getNumSamples();
                     m_readErrors++;
-                    logln("error: " << getInstanceString() << ": waitRead failed");
+                    m_warnDropped++;
                     TimeTrace::finishGroup("as_wait_read_failed");
                     buffer.clear();
                     return;
@@ -319,7 +326,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
 
                     TimeTrace::addTracePoint("as_copy_to_rbuf");
                 } else {
-                    logln("error: " << getInstanceString() << ": read queue empty");
+                    m_warnDropped++;
                     buffer.clear();
                     return;
                 }
@@ -369,7 +376,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 } else {
                     notifyRead();
                     if (!m_ioDataReady.wait(m_readTimeoutMs)) {
-                        logln("error: " << getInstanceString() << ": read timeout, dropping samples");
+                        m_warnDropped++;
                         m_readErrors++;
                         buffer.clear();
                         TimeTrace::addTracePoint("as_io_timeout");
@@ -434,7 +441,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         }
 
         void copyFrom(const AudioMidiBuffer& src, int numChannels = -1, int numSamples = -1) {
-            copyFrom(src.audio, src.midi, numChannels, numSamples);
+            copyFrom(src.audio, src.midi, numChannels, numSamples == -1 ? src.workingSamples : numSamples);
         }
 
         void copyFrom(const AudioBuffer<T>& srcBuffer, const MidiBuffer& srcMidi, int numChannels = -1,
@@ -464,6 +471,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 for (int chan = 0; chan < numChannels; chan++) {
                     audio.copyFrom(chan, workingSamples, srcBuffer, chan, 0, numSamples);
                 }
+                // left over from before, the allocation is never reduced
+                for (int chan = numChannels; chan < audio.getNumChannels(); chan++) {
+                    audio.clear(chan, workingSamples, numSamples);
+                }
             }
 
             midi.addEvents(srcMidi, 0, numSamples, workingSamples);
@@ -474,7 +485,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             setLogTagByRef(tag);
             traceScope();
             if (numSamples == -1) {
-                numSamples = src.audio.getNumSamples();
+                numSamples = src.workingSamples;
             }
             moveOrCopyFrom(src.audio, src.midi, numSamples);
             src.consume(numSamples);
@@ -576,8 +587,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             } else {
                 midi.clear();
             }
-            // shrinking never reallocates
-            setSizeReuse(audio, audio.getNumChannels(), workingSamples, workingSamples > 0);
+            // audio keeps its size: growing a shrunk buffer while it has content allocates
         }
     };
 
@@ -597,6 +607,8 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     const int m_readTimeoutMs;
     std::atomic_int m_dropSamples{0};
     std::atomic_uint64_t m_readErrors{0};
+    std::atomic_int m_warnDropped{0}, m_warnQueueLow{0}, m_warnQueueEmpty{0};
+    uint32 m_lastWarningLog = 0;
 
     std::atomic_bool m_ioThreadBusy{false};
     WaitableEvent m_ioDataReady;
@@ -634,6 +646,23 @@ class AudioStreamer : public Thread, public LogTagDelegate {
         return ret;
     }
 
+    void logWarnings() {
+        auto now = Time::getMillisecondCounter();
+        if (now - m_lastWarningLog < 1000) {
+            return;
+        }
+        int dropped = m_warnDropped.exchange(0);
+        int low = m_warnQueueLow.exchange(0);
+        int empty = m_warnQueueEmpty.exchange(0);
+        if (dropped + low + empty == 0) {
+            return;
+        }
+        m_lastWarningLog = now;
+        logln("warning: " << getInstanceString() << ": dropped blocks: " << dropped
+                          << ", input buffer below 50%: " << low << ", read queue empty: " << empty
+                          << (empty > 0 ? " (try to increase the buffer)" : ""));
+    }
+
     void notifyWrite() {
         traceScope();
         std::lock_guard<std::mutex> lock(m_writeMtx);
@@ -669,12 +698,10 @@ class AudioStreamer : public Thread, public LogTagDelegate {
             m_readQMeter.update(m_readQ.read_available());
             if (m_numBuffers > 1 && m_readQ.read_available() < (size_t)(m_numBuffers / 2) &&
                 m_readQ.read_available() > 0) {
-                logln("warning: " << getInstanceString() << ": input buffer below 50% (" << m_readQ.read_available()
-                                  << "/" << m_numBuffers << ")");
+                m_warnQueueLow++;
             } else if (m_readQ.read_available() == 0) {
                 if (m_numBuffers > 1) {
-                    logln("warning: " << getInstanceString()
-                                      << ": read queue empty, waiting for data, try to increase the buffer");
+                    m_warnQueueEmpty++;
                 }
                 if (!m_error && !threadShouldExit()) {
                     int timeout = m_client->NON_REALTIME ? 10000 : m_client->LIVE_MODE ? m_readTimeoutMs : 1000;
@@ -689,7 +716,7 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 // a flag, as the request can arrive before we get here
                 m_readCv.wait_for(lock, std::chrono::milliseconds(100),
                                   [this] { return m_readRequested || threadShouldExit(); });
-                return std::exchange(m_readRequested, false);
+                return std::exchange(m_readRequested, false) && !threadShouldExit();
             }
         }
         return true;

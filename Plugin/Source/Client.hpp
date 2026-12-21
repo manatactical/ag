@@ -429,6 +429,9 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     std::mutex m_audioMtx;
     std::shared_ptr<AudioStreamer<float>> m_audioStreamerF;
     std::shared_ptr<AudioStreamer<double>> m_audioStreamerD;
+    // Closed streamers the audio thread may still hold. The client thread destroys them, as that joins a thread.
+    std::vector<std::shared_ptr<void>> m_retiredStreamers;
+    void purgeRetiredStreamers();
 
     bool audioConnectionOk();
 

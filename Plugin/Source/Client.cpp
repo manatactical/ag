@@ -44,6 +44,7 @@ void Client::run() {
     uint32 loops = 0;
     MessageFactory msgFactory(this);
     while (!threadShouldExit()) {
+        purgeRetiredStreamers();
 #ifndef AG_UNIT_TESTS
         // Check for config updates from other clients
         auto cfg = configParseFile(Defaults::getConfigFileName(Defaults::ConfigPlugin));
@@ -510,6 +511,23 @@ bool Client::isReady(int timeout) {
 
 bool Client::isReadyLockFree() { return !m_error && m_ready; }
 
+void Client::purgeRetiredStreamers() {
+    std::vector<std::shared_ptr<void>> unused;
+    {
+        std::lock_guard<std::mutex> lock(m_audioMtx);
+        for (auto it = m_retiredStreamers.begin(); it != m_retiredStreamers.end();) {
+            // nobody can get a new reference to a retired streamer
+            if (it->use_count() == 1) {
+                unused.push_back(std::move(*it));
+                it = m_retiredStreamers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    // destroyed here, outside of the lock
+}
+
 void Client::close() {
     traceScope();
     // not m_ready: isReady() clears that before the reconnect gets here
@@ -540,19 +558,24 @@ void Client::close() {
         }
         m_cmdOut.reset();
     }
-    m_audioMtx.lock();
-    if (nullptr != m_audioStreamerD && m_audioStreamerD->isThreadRunning()) {
-        m_audioStreamerD->signalThreadShouldExit();
-        m_audioStreamerD->waitForThreadToExit(100);
-        m_audioStreamerD.reset();
+    std::shared_ptr<AudioStreamer<double>> streamerD;
+    std::shared_ptr<AudioStreamer<float>> streamerF;
+    {
+        std::lock_guard<std::mutex> audiolck(m_audioMtx);
+        streamerD = std::move(m_audioStreamerD);
+        streamerF = std::move(m_audioStreamerF);
+        m_streamerNumBuffers = -1;
     }
-    if (nullptr != m_audioStreamerF && m_audioStreamerF->isThreadRunning()) {
-        m_audioStreamerF->signalThreadShouldExit();
-        m_audioStreamerF->waitForThreadToExit(100);
-        m_audioStreamerF.reset();
-    }
-    m_streamerNumBuffers = -1;
-    m_audioMtx.unlock();
+    auto retire = [this](auto&& streamer) {
+        if (nullptr != streamer) {
+            streamer->stop();
+            streamer->waitForThreadToExit(100);
+            std::lock_guard<std::mutex> audiolck(m_audioMtx);
+            m_retiredStreamers.push_back(std::move(streamer));
+        }
+    };
+    retire(std::move(streamerD));
+    retire(std::move(streamerF));
 }
 
 Image Client::getPluginScreen() {

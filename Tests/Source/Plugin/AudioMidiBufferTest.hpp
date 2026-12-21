@@ -133,6 +133,35 @@ class AudioMidiBufferTest : public UnitTest {
             expectEquals(dst.audio.getSample(0, 1), 9.f);
         }
 
+        beginTest("accumulation with variable block sizes");
+        {
+            // the host delivers varying blocks, the stream takes fixed ones: nothing may be lost or repeated
+            Buf in, out;
+            int written = 0, read = 0;
+            const float* storage = nullptr;
+            bool ok = true;
+            for (int i = 0; i < 300; i++) {
+                for (int n : {100, 256, 37, 1}) {
+                    in.copyFrom(ramp(2, n, (float)written), MidiBuffer());
+                    written += n;
+                    while (in.workingSamples >= 256) {
+                        out.reset();
+                        out.copyFromAndConsume(in, 256);
+                        for (int s = 0; s < 256; s++) {
+                            ok = ok && out.audio.getSample(1, s) == (float)(1000 + read + s);
+                        }
+                        ok = ok && out.audio.getNumSamples() == 256;
+                        read += 256;
+                    }
+                }
+                if (i == 150) {  // all residues seen
+                    storage = in.audio.getReadPointer(0);
+                }
+            }
+            expect(ok, "continuous data in blocks of the requested size");
+            expect(storage == in.audio.getReadPointer(0), "no allocation once the peak size was seen");
+        }
+
         beginTest("reset keeps capacity");
         {
             Buf buf;
