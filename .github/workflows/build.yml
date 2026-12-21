@@ -1,0 +1,77 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-cache
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-server
+            os: windows-2022
+            configure: >-
+              -G "Visual Studio 17 2022" -A x64
+              -DVCPKG_TARGET_TRIPLET=x64-windows-static
+              -DAG_WITH_PLUGIN=OFF
+            artifact: build/Server/**/Release/*.exe
+          - name: macos-plugin
+            os: macos-15
+            configure: >-
+              -G Ninja -DCMAKE_BUILD_TYPE=Release
+              -DAG_WITH_SERVER=OFF -DAG_ENABLE_CODE_SIGNING=OFF -DAG_MACOS_TARGET=15.0
+            artifact: build/Plugin/*_artefacts/Release/
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # meson (ffmpeg/libwebp ports) needs Python >= 3.10
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: macOS build tools
+        if: runner.os == 'macOS'
+        run: brew install ninja pkgconf
+
+      # Full clone: vcpkg resolves builtin-baseline from its git history
+      - name: Bootstrap vcpkg
+        shell: bash
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          else "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics; fi
+          cmake -E make_directory "$VCPKG_DEFAULT_BINARY_CACHE"
+
+      - uses: actions/cache/restore@v4
+        id: vcpkg-cache
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ matrix.name }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.name }}-
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build ${{ matrix.configure }} -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake"
+
+      # Save right after vcpkg finished, so a failing compile doesn't throw away the ~30 min FFmpeg build
+      - uses: actions/cache/save@v4
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ matrix.name }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.artifact }}
