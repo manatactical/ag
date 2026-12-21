@@ -1,27 +1,95 @@
+# OS junk
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+
+# Editors and IDEs
 *.user
 *~
-.DS_Store
-JuceLibraryCode
-Builds
-package/build/*
-package/AudioGridder*.iss
-package/VERSION
-package/archiveWin.bat
-build-*
-debug-sym-*
+*.swp
+*.swo
+.vscode/
+.idea/
+.vs/
+.clangd
+.cache/
+.projectile
+.dir-locals.el
 GPATH
 GRTAGS
 GTAGS
-.clangd
 compile_commands.json
-.projectile
-.dir-locals.el
-.cache
-.vscode
-TestsData
 suppress-win.txt
 
-#KC
-.idea
-cmake-build-*
-audiogridder-deps
+# Build output (build.py uses build-<platform>-<arch>)
+/build/
+build-*/
+cmake-build-*/
+debug-sym-*
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+_deps/
+.ninja_deps
+.ninja_log
+build.ninja
+DerivedData/
+xcuserdata/
+JuceLibraryCode/
+Builds/
+vcpkg_installed/
+__pycache__/
+*.pyc
+
+# Compiled objects and plugin bundles
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.lastbuildstate
+*.dSYM
+*.vst
+*.vst3
+*.component
+*.aaxplugin
+*.app
+*.dmg
+*.dmp
+
+# Packaging output and generated package files
+/package/build/
+/package/VERSION
+/package/archiveWin.bat
+package/AudioGridder*.iss
+
+# Third-party source (submodule; tracked as a pointer, excluded from indexers)
+/JUCE/
+
+# Test data downloaded by build.py
+TestsData/
+
+# Local dependencies cloned by DEVELOP.md (git clone audiogridder-deps)
+audiogridder-deps/
+
+# Logs, backups and secrets
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+.env
+.env.*
+*.p12
+.claude/settings.local.json
