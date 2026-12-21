@@ -149,6 +149,9 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     // Calculates the read timeout based on the blocksize and sample rate to make sure the plugin responds fast enough
     // for processing the audio in realtime, even if it has to drop samples
     std::atomic_bool LIVE_MODE{false};
+    std::atomic_bool NON_REALTIME{false};  // the host renders offline
+    // blocks are only dropped to keep up with a realtime host
+    bool isLive() const { return LIVE_MODE && !NON_REALTIME; }
 
     void run() override;
 
@@ -162,7 +165,12 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     double getSampleRate() const { return m_sampleRate; }
     int getSamplesPerBlock() const { return m_samplesPerBlock; }
     bool isUsingDoublePrecission() const { return m_doublePrecission; }
-    int getLatencySamples() const { return m_latency + NUM_OF_BUFFERS * m_samplesPerBlock + m_latencyManual; }
+    // the buffers the running stream was prefilled with, NUM_OF_BUFFERS applies to the next one
+    int getLatencySamples() const {
+        int numBuffers = m_streamerNumBuffers;
+        return m_latency + (numBuffers > -1 ? numBuffers : NUM_OF_BUFFERS.load()) * m_samplesPerBlock +
+               m_latencyManual;
+    }
     void setLatencySamplesManual(int s) { m_latencyManual = s; }
     int getLatencySamplesManual() { return m_latencyManual; }
 
@@ -181,6 +189,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void init(int channelsIn, int channelsOut, int channelsSC, double rate, int samplesPerBlock, bool doublePrecission);
 
     void reconnect() { m_needsReconnect = true; }
+    bool isReconnectPending() const { return m_needsReconnect; }
     void close();
 
     template <typename T>
@@ -270,7 +279,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     float m_srvLoad = 0.0f;
     bool m_srvLocalMode = false;
     int m_srvLoadLastUpdated = 0;
-    bool m_needsReconnect = false;
+    std::atomic_bool m_needsReconnect{false};
     double m_sampleRate = 0;
     bool m_doublePrecission = false;
 
@@ -282,6 +291,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     std::atomic_int m_latencyManual{0};
 
     std::atomic_bool m_ready{false};
+    std::atomic_bool m_connected{false};  // from a successful init() until close()
+    std::atomic_int m_streamerNumBuffers{-1};
     std::atomic_bool m_error{false};
 
     enum LockID {
@@ -418,6 +429,9 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     std::mutex m_audioMtx;
     std::shared_ptr<AudioStreamer<float>> m_audioStreamerF;
     std::shared_ptr<AudioStreamer<double>> m_audioStreamerD;
+    // Closed streamers the audio thread may still hold. The client thread destroys them, as that joins a thread.
+    std::vector<std::shared_ptr<void>> m_retiredStreamers;
+    void purgeRetiredStreamers();
 
     bool audioConnectionOk();
 

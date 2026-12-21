@@ -46,13 +46,17 @@ class WrapperTypeReaderAudioProcessor : public AudioProcessor {
     void setStateInformation(const void*, int) override {}
 };
 
-class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::Listener, public LogTagDelegate {
+class PluginProcessor : public AudioProcessor,
+                        public AudioProcessorParameter::Listener,
+                        public LogTagDelegate,
+                        private Timer {
   public:
     PluginProcessor(WrapperType wt);
     ~PluginProcessor() override;
 
     void prepareToPlay(double sampleRate, int blockSize) override;
     void releaseResources() override;
+    void reset() override { m_streamStale = true; }
 
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     Array<std::pair<short, short>> getAUChannelInfo() const override;
@@ -161,6 +165,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         bool hasEditor = true;
         bool ok = false;
         String error;
+        int loadTimeouts = 0;  // loads that broke the connection, not saved
 
         json toJson() {
             auto jpresets = json::array();
@@ -284,6 +289,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     // Called by the client to trigger resyncing the remote plugin settings
     void sync();
+    void fetchPluginSettings();
 
     // Called by the client to check for failed plugins that we want to auto retry
     void autoRetry();
@@ -294,8 +300,12 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     ChannelSet& getActiveChannels() { return m_activeChannels; }
 
+    // processBlock reads the mapping, so it is kept out while we rebuild it. suspendProcessing takes the host's callback
+    // lock: never call this (or anything else that suspends) while holding m_loadedPluginsSyncMtx or a client mutex.
     void updateChannelMapping() {
+        suspendProcessing(true);
         m_channelMapper.createPluginMapping(m_activeChannels);
+        suspendProcessing(false);
         m_channelMapper.print();
     }
 
@@ -315,7 +325,10 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     void enableMonoChannel(int idx, int channel);
     void disableMonoChannel(int idx, int channel);
     int getActivePlugin() const { return m_activePlugin; }
-    int getActivePluginChannel() { return getLoadedPlugin(m_activePlugin).activeChannel; }
+    int getActivePluginChannel() {
+        std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+        return getLoadedPluginNoLock(m_activePlugin).activeChannel;
+    }
     StringArray getOutputChannelNames() const;
     String getPluginChannelName(int ch);
     String getActivePluginChannelName() { return getPluginChannelName(getActivePluginChannel()); }
@@ -444,14 +457,14 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         float getValue() const override;
         void setValue(float newValue) override;
         float getValueForText(const String& /* text */) const override { return 0; }
-        float getDefaultValue() const override { return getParam().defaultValue; }
+        float getDefaultValue() const override { return getParamCopy().defaultValue; }
         String getName(int maximumStringLength) const override;
-        String getLabel() const override { return getParam().label; }
-        int getNumSteps() const override { return getParam().numSteps; }
-        bool isDiscrete() const override { return getParam().isDiscrete; }
-        bool isBoolean() const override { return getParam().isBoolean; }
-        bool isOrientationInverted() const override { return getParam().isOrientInv; }
-        bool isMetaParameter() const override { return getParam().isMeta; }
+        String getLabel() const override { return getParamCopy().label; }
+        int getNumSteps() const override { return getParamCopy().numSteps; }
+        bool isDiscrete() const override { return getParamCopy().isDiscrete; }
+        bool isBoolean() const override { return getParamCopy().isBoolean; }
+        bool isOrientationInverted() const override { return getParamCopy().isOrientInv; }
+        bool isMetaParameter() const override { return getParamCopy().isMeta; }
 
       private:
         friend PluginProcessor;
@@ -461,17 +474,29 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         int m_paramIdx = 0;
         int m_slotId = 0;
         std::atomic<float> m_value{0.0f};
+        // set by the audio thread, picked up by flushParameterValues() (values are normalized, -1 means none)
+        std::atomic<float> m_pending{-1.0f};
+        std::atomic_bool m_editorDirty{false};
 
         const LoadedPlugin& getPlugin() const { return m_proc.getLoadedPluginNoLock(m_idx); }
         LoadedPlugin& getPlugin() { return m_proc.getLoadedPluginNoLock(m_idx); }
-        const Client::Parameter& getParam() const { return getPlugin().params[(size_t)m_channel][(size_t)m_paramIdx]; }
-        Client::Parameter& getParam() { return getPlugin().params[(size_t)m_channel][(size_t)m_paramIdx]; }
+        // needs m_loadedPluginsSyncMtx, nullptr for an unassigned slot
+        Client::Parameter* findParam() const { return m_proc.findParameterNoLock(m_idx, m_channel, m_paramIdx); }
+
+        // hosts call the getters on any thread while onConnect refills the params
+        Client::Parameter getParamCopy() const {
+            std::lock_guard<std::mutex> lock(m_proc.m_loadedPluginsSyncMtx);
+            auto* param = findParam();
+            return nullptr != param ? *param : m_proc.m_unusedParam;
+        }
 
         void reset() {
             m_idx = -1;
             m_channel = 0;
             m_paramIdx = 0;
             m_value = 0.0f;
+            m_pending = -1.0f;
+            m_editorDirty = false;
         }
 
         ENABLE_ASYNC_FUNCTORS();
@@ -540,6 +565,10 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     AudioRingBuffer<float> m_bypassBufferF;
     AudioRingBuffer<double> m_bypassBufferD;
     std::mutex m_bypassBufferMtx;
+    std::mutex m_paramFlushMtx;
+    std::atomic_bool m_paramsPending{false};
+    bool m_offlineWaitFailed = false;  // audio thread only
+    std::atomic_bool m_streamStale{false};  // audio was held back, see AudioStreamer::muteBuffered()
     AudioBuffer<float> m_sendTmpBufferF;
     AudioBuffer<double> m_sendTmpBufferD;
     std::atomic_bool m_latencyUpdatePending{false};
@@ -648,6 +677,12 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
     template <typename T>
     void processBlockInternal(AudioBuffer<T>& buf, MidiBuffer& midi);
 
+    // Sends the values set by the host. Never called on a realtime audio thread.
+    void flushParameterValues();
+    // Offline rendering only: blocks until the chain is loaded on the server, bounded by the load timeouts
+    void waitForChain();
+    void timerCallback() override;
+
     template <typename T>
     void processBlockBypassedInternal(AudioBuffer<T>& buf, AudioRingBuffer<T>& bypassBuffer);
 
@@ -660,6 +695,18 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     LoadedPlugin& getLoadedPluginNoLock(int idx) {
         return idx > -1 && idx < (int)m_loadedPlugins.size() ? m_loadedPlugins[(size_t)idx] : m_unusedDummyPlugin;
+    }
+
+    Client::Parameter* findParameterNoLock(int idx, int channel, int paramIdx) {
+        if (idx < 0 || idx >= (int)m_loadedPlugins.size()) {
+            return nullptr;
+        }
+        auto& params = m_loadedPlugins[(size_t)idx].params;
+        if (channel < 0 || channel >= (int)params.size() || paramIdx < 0 ||
+            paramIdx >= (int)params[(size_t)channel].size()) {
+            return nullptr;
+        }
+        return &params[(size_t)channel][(size_t)paramIdx];
     }
 
     ENABLE_ASYNC_FUNCTORS();

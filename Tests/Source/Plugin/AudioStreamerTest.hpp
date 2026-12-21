@@ -13,6 +13,7 @@
 #include "TestsHelper.hpp"
 #include "Utils.hpp"
 #include "Defaults.hpp"
+#include "AudioStreamer.hpp"
 #include "Message.hpp"
 
 #include "PluginProcessor.hpp"
@@ -137,6 +138,17 @@ class AudioStreamerTest : public UnitTest {
 
         proc.prepareToPlay(sampleRate, blockSize);
 
+        beginTest("Offline rendering waits for the chain");
+        {
+            // no samples, nothing is sent, the block only has to wait
+            AudioBuffer<float> empty(2, 0);
+            MidiBuffer midi;
+            proc.setNonRealtime(true);
+            proc.processBlock(empty, midi);
+            expect(proc.getClient().isReadyLockFree(), "processBlock returned before the client was ready");
+            proc.setNonRealtime(false);
+        }
+
         int max = 15;
         while (!proc.getClient().isReadyLockFree() && max-- > 0) {
             Thread::sleep(1000);
@@ -189,9 +201,35 @@ class AudioStreamerTest : public UnitTest {
         sendReadAndCheck(0.0f, 0.0f, 384);  // 1024
         sendReadAndCheck(0.0f, 1.0f, 128);
 
+        beginTest("Stale audio is muted after a transfer pause");
+
+        sendReadAndCheck(3.0f, 0.0f, blockSize);
+        sendReadAndCheck(3.0f, 0.0f, blockSize);
+        proc.reset();
+        sendReadAndCheck(5.0f, 0.0f, blockSize);
+        sendReadAndCheck(5.0f, 0.0f, blockSize);
+        sendReadAndCheck(0.0f, 5.0f, blockSize);
+
         proc.releaseResources();
 
         mock.stopThread(-1);
+
+        beginTest("A failed read outputs silence, not the input");
+
+        PluginProcessor idle(AudioProcessor::wrapperType_Undefined);
+        idle.getClient().NUM_OF_BUFFERS = 1;
+        idle.getClient().init(2, 2, 0, sampleRate, blockSize, false);
+
+        AudioStreamer<float> streamer(&idle.getClient(), new StreamingSocket());
+        AudioBuffer<float> buf(2, blockSize);
+        MidiBuffer midi;
+
+        // the prefilled buffer, then nothing is left
+        for (int i = 0; i < 2; i++) {
+            setBufferSamples(buf, 1.0f);
+            streamer.read(buf, midi);
+            checkBufferSamples(buf, 0.0f);
+        }
     }
 };
 
