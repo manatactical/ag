@@ -592,7 +592,8 @@ void Processor::unload() {
         runOnMsgThreadSync([&] { m_paramFlushTimer.stopTimer(); });
     }
 
-    if (!isLoaded()) {
+    // a client whose sandbox crashed or restarts is not "loaded", but its thread still has to be stopped
+    if (!m_isClient && !isLoaded()) {
         return;
     }
 
@@ -608,11 +609,15 @@ void Processor::unload() {
             std::lock_guard<std::mutex> lock(m_pluginMtx);
             client = std::move(m_client);
         }
-        client->unload();
-        client->shutdown();
-        client->waitForThreadToExit(-1);
-        client.reset();
-        loadedCount--;
+        if (nullptr != client) {
+            // stop the recovery thread from starting a new sandbox
+            client->signalThreadShouldExit();
+            client->unload();
+            client->shutdown();
+            client->waitForThreadToExit(-1);
+            client.reset();
+            loadedCount--;
+        }
     } else {
         std::shared_ptr<AudioPluginInstance> plugin;
         std::unique_ptr<Listener> listener;
@@ -640,6 +645,14 @@ void Processor::unload() {
     }
     m_name.clear();
     m_traceName.clear();
+}
+
+bool Processor::isLoadedNonBlocking() {
+    if (m_isClient) {
+        auto c = getClient();
+        return nullptr != c && c->isLoaded();
+    }
+    return isLoaded();
 }
 
 bool Processor::isLoaded() {

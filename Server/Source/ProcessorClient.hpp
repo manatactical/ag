@@ -89,11 +89,11 @@ class ProcessorClient : public Thread, public LogTag {
     std::shared_ptr<Meter> m_bytesOutMeter, m_bytesInMeter;
     String m_error;
 
-    bool m_loaded = false;
+    std::atomic_bool m_loaded{false};
     String m_name;
     StringArray m_presets;
     json m_parameters;
-    int m_latency = 0;
+    std::atomic_int m_latency{0};
     bool m_hasEditor = false;
     bool m_scDisabled = false;
     bool m_supportsDoublePrecision = true;
@@ -103,7 +103,9 @@ class ProcessorClient : public Thread, public LogTag {
     std::atomic_bool m_suspended{false};
     String m_lastSettings;
     String m_lastLayout;
-    uint64 m_lastMonoChannels;
+    uint64 m_lastMonoChannels = 0;
+    // only used with m_audioMtx held
+    bool m_audioErrorLogged = false;
     juce::Rectangle<int> m_lastScreenBounds;
     int m_lastChannelInstances = 0;
 

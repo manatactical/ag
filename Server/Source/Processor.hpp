@@ -71,6 +71,8 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
               const PluginDescription* plugdesc = nullptr);
     void unload();
     bool isLoaded();
+    // does not wait for a restarting sandbox, safe to call with locks held that the audio thread needs
+    bool isLoadedNonBlocking();
 
     void setChainIndex(int idx) { m_chainIdx = idx; }
 
