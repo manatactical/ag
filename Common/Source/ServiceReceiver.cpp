@@ -27,6 +27,29 @@ std::shared_ptr<ServiceReceiver> ServiceReceiver::m_inst;
 std::mutex ServiceReceiver::m_instMtx;
 size_t ServiceReceiver::m_instRefCount = 0;
 
+bool parseInfoRecord(const String& info, int& id, String& uuid, float& load, bool& localMode, String& version) {
+    try {
+        auto j = json::parse(info.toStdString());
+        if (!j.is_object()) {
+            return false;
+        }
+        // get<T>() throws on a type mismatch, only assign once all fields are valid
+        auto newId = jsonGetValue(j, "ID", 0);
+        auto newUuid = jsonGetValue(j, "UUID", String());
+        auto newLoad = jsonGetValue(j, "LOAD", 0.0f);
+        auto newLocalMode = jsonGetValue(j, "LM", false);
+        auto newVersion = jsonGetValue(j, "V", String("unknown"));
+        id = newId;
+        uuid = newUuid;
+        load = newLoad;
+        localMode = newLocalMode;
+        version = newVersion;
+        return true;
+    } catch (const json::exception&) {
+        return false;
+    }
+}
+
 int queryCallback(int sock, const struct sockaddr* from, size_t addrlen, mdns_entry_type_t entry, uint16_t query_id,
                   uint16_t rtype, uint16_t rclass, uint32_t ttl, const void* data, size_t size, size_t name_offset,
                   size_t name_length, size_t record_offset, size_t record_length, void* user_data) {
@@ -219,13 +242,12 @@ int ServiceReceiver::handleRecord(int /*sock*/, const struct sockaddr* from, siz
                         m_curId = MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value).getIntValue();
                         complete = true;
                     } else if (key == "INFO") {
-                        json j = json::parse(MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value).toStdString());
-                        m_curId = jsonGetValue(j, "ID", 0);
-                        m_curUuid = jsonGetValue(j, "UUID", String());
-                        m_curLoad = jsonGetValue(j, "LOAD", 0.0f);
-                        m_curLocalMode = jsonGetValue(j, "LM", false);
-                        m_curVersion = jsonGetValue(j, "V", String("unknown"));
-                        complete = true;
+                        if (parseInfoRecord(MDNS_TO_JUCE_STRING(m_txtBuffer[itxt].value), m_curId, m_curUuid,
+                                            m_curLoad, m_curLocalMode, m_curVersion)) {
+                            complete = true;
+                        } else {
+                            logln("ignoring malformed INFO record");
+                        }
                     }
                 }
             }

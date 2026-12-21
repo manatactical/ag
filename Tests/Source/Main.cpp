@@ -22,6 +22,7 @@
 #include "Plugin/ReusablePrefixTest.hpp"
 #include "Plugin/AudioMessageTest.hpp"
 #include "Plugin/AudioMidiBufferTest.hpp"
+#include "Plugin/MdnsTest.hpp"
 #endif
 
 namespace e47 {

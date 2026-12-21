@@ -30,6 +30,10 @@
 
 JUCE_BEGIN_IGNORE_WARNINGS_MSVC(4267)
 
+// Limits for name compression, as in upstream mjansson/mdns: a packet can point a name back at itself
+static constexpr int MDNS_MAX_SUBSTRINGS = 64;
+static constexpr int MDNS_MAX_POINTER_JUMPS = 16;
+
 int mdns_socket_open_ipv4(struct sockaddr_in* saddr) {
     int sock = (int)socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock < 0) return -1;
@@ -159,17 +163,20 @@ int mdns_is_string_ref(uint8_t val) { return (0xC0 == (val & 0xC0)); }
 mdns_string_pair_t mdns_get_next_substring(const void* rawdata, size_t size, size_t offset) {
     const uint8_t* buffer = (const uint8_t*)rawdata;
     mdns_string_pair_t pair = {MDNS_INVALID_POS, 0, 0};
+    if (offset >= size) return pair;
     if (!buffer[offset]) {
         pair.offset = offset;
         return pair;
     }
-    if (mdns_is_string_ref(buffer[offset])) {
+    int jumps = 0;
+    while (mdns_is_string_ref(buffer[offset])) {
         if (size < offset + 2) return pair;
 
         offset = 0x3fff & ntohs(*(uint16_t*)MDNS_POINTER_OFFSET(buffer, offset));
         if (offset >= size) return pair;
 
         pair.ref = 1;
+        if (++jumps > MDNS_MAX_POINTER_JUMPS) return pair;
     }
 
     size_t length = (size_t)buffer[offset++];
@@ -184,9 +191,10 @@ mdns_string_pair_t mdns_get_next_substring(const void* rawdata, size_t size, siz
 int mdns_string_skip(const void* buffer, size_t size, size_t* offset) {
     size_t cur = *offset;
     mdns_string_pair_t substr;
+    int count = 0;
     do {
         substr = mdns_get_next_substring(buffer, size, cur);
-        if (substr.offset == MDNS_INVALID_POS) return 0;
+        if (substr.offset == MDNS_INVALID_POS || count++ > MDNS_MAX_SUBSTRINGS) return 0;
         if (substr.ref) {
             *offset = cur + 2;
             return 1;
@@ -206,10 +214,12 @@ int mdns_string_equal(const void* buffer_lhs, size_t size_lhs, size_t* ofs_lhs, 
     size_t rhs_end = MDNS_INVALID_POS;
     mdns_string_pair_t lhs_substr;
     mdns_string_pair_t rhs_substr;
+    int count = 0;
     do {
         lhs_substr = mdns_get_next_substring(buffer_lhs, size_lhs, lhs_cur);
         rhs_substr = mdns_get_next_substring(buffer_rhs, size_rhs, rhs_cur);
         if ((lhs_substr.offset == MDNS_INVALID_POS) || (rhs_substr.offset == MDNS_INVALID_POS)) return 0;
+        if (count++ > MDNS_MAX_SUBSTRINGS) return 0;
         if (lhs_substr.length != rhs_substr.length) return 0;
         if (strncasecmp((const char*)buffer_rhs + rhs_substr.offset, (const char*)buffer_lhs + lhs_substr.offset,
                         rhs_substr.length))
@@ -238,9 +248,10 @@ mdns_string_t mdns_string_extract(const void* buffer, size_t size, size_t* offse
     result.length = 0;
     char* dst = str;
     size_t remain = capacity;
+    int count = 0;
     do {
         substr = mdns_get_next_substring(buffer, size, cur);
-        if (substr.offset == MDNS_INVALID_POS) return result;
+        if (substr.offset == MDNS_INVALID_POS || count++ > MDNS_MAX_SUBSTRINGS) return result;
         if (substr.ref && (end == MDNS_INVALID_POS)) end = cur + 2;
         if (substr.length) {
             size_t to_copy = (substr.length < remain) ? substr.length : remain;
@@ -324,7 +335,7 @@ size_t mdns_records_parse(int sock, const struct sockaddr* from, size_t addrlen,
     int do_callback = (callback ? 1 : 0);
     for (size_t i = 0; i < records; ++i) {
         size_t name_offset = *offset;
-        mdns_string_skip(buffer, size, offset);
+        if (!mdns_string_skip(buffer, size, offset) || (*offset) + 10 > size) return parsed;
         size_t name_length = (*offset) - name_offset;
         const uint16_t* data = reinterpret_cast<const uint16_t*>((const char*)buffer + (*offset));
 
@@ -335,6 +346,7 @@ size_t mdns_records_parse(int sock, const struct sockaddr* from, size_t addrlen,
         uint16_t length = ntohs(*data++);
 
         *offset += 10;
+        if (length > size - (*offset)) return parsed;
 
         if (do_callback) {
             ++parsed;
@@ -411,92 +423,6 @@ int mdns_discovery_send(int sock) {
     return mdns_multicast_send(sock, mdns_services_query, sizeof(mdns_services_query));
 }
 
-size_t mdns_discovery_recv(int sock, void* buffer, size_t capacity, mdns_record_callback_fn callback, void* user_data) {
-    struct sockaddr_in6 addr;
-    struct sockaddr* saddr = (struct sockaddr*)&addr;
-    socklen_t addrlen = sizeof(addr);
-    memset(&addr, 0, sizeof(addr));
-#ifdef __APPLE__
-    saddr->sa_len = sizeof(addr);
-#endif
-    int ret = (int)recvfrom(sock, (char*)buffer, (mdns_size_t)capacity, 0, saddr, &addrlen);
-    if (ret <= 0) return 0;
-
-    size_t data_size = (size_t)ret;
-    size_t records = 0;
-    uint16_t* data = (uint16_t*)buffer;
-
-    uint16_t query_id = ntohs(*data++);
-    uint16_t flags = ntohs(*data++);
-    uint16_t questions = ntohs(*data++);
-    uint16_t answer_rrs = ntohs(*data++);
-    uint16_t authority_rrs = ntohs(*data++);
-    uint16_t additional_rrs = ntohs(*data++);
-
-    // According to RFC 6762 the query ID MUST match the sent query ID (which is 0 in our case)
-    if (query_id || (flags != 0x8400)) return 0;  // Not a reply to our question
-
-    // It seems some implementations do not fill the correct questions field,
-    // so ignore this check for now and only validate answer string
-    /*
-     if (questions != 1)
-     return 0;
-     */
-
-    int i;
-    for (i = 0; i < questions; ++i) {
-        size_t ofs = (size_t)((char*)data - (char*)buffer);
-        size_t verify_ofs = 12;
-        // Verify it's our question, _services._dns-sd._udp.local.
-        if (!mdns_string_equal(buffer, data_size, &ofs, mdns_services_query, sizeof(mdns_services_query), &verify_ofs))
-            return 0;
-        data = reinterpret_cast<uint16_t*>((char*)buffer + ofs);
-
-        uint16_t rtype = ntohs(*data++);
-        uint16_t rclass = ntohs(*data++);
-
-        // Make sure we get a reply based on our PTR question for class IN
-        if ((rtype != MDNS_RECORDTYPE_PTR) || ((rclass & 0x7FFF) != MDNS_CLASS_IN)) return 0;
-    }
-
-    int do_callback = 1;
-    for (i = 0; i < answer_rrs; ++i) {
-        size_t ofs = (size_t)((char*)data - (char*)buffer);
-        size_t verify_ofs = 12;
-        // Verify it's an answer to our question, _services._dns-sd._udp.local.
-        size_t name_offset = ofs;
-        int is_answer =
-            mdns_string_equal(buffer, data_size, &ofs, mdns_services_query, sizeof(mdns_services_query), &verify_ofs);
-        size_t name_length = ofs - name_offset;
-        data = reinterpret_cast<uint16_t*>((char*)buffer + ofs);
-
-        uint16_t rtype = ntohs(*data++);
-        uint16_t rclass = ntohs(*data++);
-        uint32_t ttl = ntohl(*(uint32_t*)(void*)data);
-        data += 2;
-        uint16_t length = ntohs(*data++);
-        if (length >= (data_size - ofs)) return 0;
-
-        if (is_answer && do_callback) {
-            ++records;
-            ofs = (size_t)((char*)data - (char*)buffer);
-            if (callback(sock, saddr, addrlen, MDNS_ENTRYTYPE_ANSWER, query_id, rtype, rclass, ttl, buffer, data_size,
-                         name_offset, name_length, ofs, length, user_data))
-                do_callback = 0;
-        }
-        data = reinterpret_cast<uint16_t*>((char*)data + length);
-        ;
-    }
-
-    size_t offset = (size_t)((char*)data - (char*)buffer);
-    records += mdns_records_parse(sock, saddr, addrlen, buffer, data_size, &offset, MDNS_ENTRYTYPE_AUTHORITY, query_id,
-                                  authority_rrs, callback, user_data);
-    records += mdns_records_parse(sock, saddr, addrlen, buffer, data_size, &offset, MDNS_ENTRYTYPE_ADDITIONAL, query_id,
-                                  additional_rrs, callback, user_data);
-
-    return records;
-}
-
 size_t mdns_socket_listen(int sock, void* buffer, size_t capacity, mdns_record_callback_fn callback, void* user_data) {
     struct sockaddr_in6 addr;
     struct sockaddr* saddr = (struct sockaddr*)&addr;
@@ -506,7 +432,7 @@ size_t mdns_socket_listen(int sock, void* buffer, size_t capacity, mdns_record_c
     saddr->sa_len = sizeof(addr);
 #endif
     int ret = (int)recvfrom(sock, (char*)buffer, (mdns_size_t)capacity, 0, saddr, &addrlen);
-    if (ret <= 0) return 0;
+    if (ret < (int)sizeof(struct mdns_header_t)) return 0;
 
     size_t data_size = (size_t)ret;
     uint16_t* data = (uint16_t*)buffer;
@@ -534,6 +460,7 @@ size_t mdns_socket_listen(int sock, void* buffer, size_t capacity, mdns_record_c
             offset = question_offset;
             if (!mdns_string_skip(buffer, data_size, &offset)) break;
         }
+        if (offset + 4 > data_size) break;
         size_t length = offset - question_offset;
         data = reinterpret_cast<uint16_t*>((char*)buffer + offset);
 
@@ -643,7 +570,7 @@ size_t mdns_query_recv(int sock, void* buffer, size_t capacity, mdns_record_call
     saddr->sa_len = sizeof(addr);
 #endif
     int ret = (int)recvfrom(sock, (char*)buffer, (mdns_size_t)capacity, 0, saddr, &addrlen);
-    if (ret <= 0) return 0;
+    if (ret < (int)sizeof(struct mdns_header_t)) return 0;
 
     size_t data_size = (size_t)ret;
     uint16_t* data = (uint16_t*)buffer;
@@ -664,7 +591,7 @@ size_t mdns_query_recv(int sock, void* buffer, size_t capacity, mdns_record_call
     int i;
     for (i = 0; i < questions; ++i) {
         size_t ofs = (size_t)((char*)data - (char*)buffer);
-        if (!mdns_string_skip(buffer, data_size, &ofs)) return 0;
+        if (!mdns_string_skip(buffer, data_size, &ofs) || ofs + 4 > data_size) return 0;
         data = reinterpret_cast<uint16_t*>((char*)buffer + ofs);
         uint16_t rtype = ntohs(*data++);
         uint16_t rclass = ntohs(*data++);
@@ -876,7 +803,7 @@ struct sockaddr_in* mdns_record_parse_a(const void* buffer, size_t size, size_t 
     addr->sin_len = sizeof(struct sockaddr_in);
 #endif
     if ((size >= offset + length) && (length == 4))
-        addr->sin_addr.s_addr = *reinterpret_cast<uint16_t*>((char*)buffer + offset);
+        memcpy(&addr->sin_addr.s_addr, (const char*)buffer + offset, 4);
     return addr;
 }
 
@@ -888,7 +815,7 @@ struct sockaddr_in6* mdns_record_parse_aaaa(const void* buffer, size_t size, siz
     addr->sin6_len = sizeof(struct sockaddr_in6);
 #endif
     if ((size >= offset + length) && (length == 16))
-        addr->sin6_addr = *reinterpret_cast<const struct in6_addr*>((char*)buffer + offset);
+        memcpy(&addr->sin6_addr, (const char*)buffer + offset, 16);
     return addr;
 }
 
@@ -904,6 +831,7 @@ size_t mdns_record_parse_txt(const void* buffer, size_t size, size_t offset, siz
     while ((offset < end) && (parsed < capacity)) {
         strdata = (const char*)buffer + offset;
         sublength = *(const unsigned char*)strdata;
+        if (sublength >= end - offset) break;
 
         ++strdata;
         offset += sublength + 1;
