@@ -113,6 +113,10 @@ void Client::run() {
         // Health check & reconnect
         if ((!isReady(LOAD_PLUGIN_TIMEOUT + 5000) || m_needsReconnect) && srvInfo.isValid() && !threadShouldExit()) {
             logln("(re)connecting...");
+            // planned reconnect: the old server still has the current plugin state, the reload needs it
+            if (m_needsReconnect && m_connected && !m_error) {
+                m_processor->fetchPluginSettings();
+            }
             close();
             init();
             if (m_ready && m_onConnectCallback) {
@@ -178,6 +182,10 @@ void Client::run() {
                         default:
                             logln("unknown message type " << msg->getType());
                     }
+                } else if (err.code != MessageHelper::E_TIMEOUT) {
+                    // without this a lost connection spins the loop
+                    logln("command receive failed: " << err.toString());
+                    m_error = true;
                 }
             }
         } else {
@@ -281,8 +289,8 @@ void Client::setServer(const ServerInfo& srv) {
     logln("setting server to " << newSrv.toString());
 
     std::lock_guard<std::mutex> lock(m_srvMtx);
-    if (m_srvInfo != srv) {
-        m_srvInfo = srv;
+    if (m_srvInfo != newSrv) {
+        m_srvInfo = newSrv;
         m_needsReconnect = true;
     }
 }
@@ -334,11 +342,14 @@ void Client::init(int channelsIn, int channelsOut, int channelsSC, double rate, 
 
 void Client::init() {
     traceScope();
+    LockByID lock(*this, INIT2);
+
+    // cleared before reading the settings: a request coming in while we connect has to survive
+    m_needsReconnect = false;
+
     auto srvInfo = getServer();
     bool useUnixDomain = srvInfo.getLocalMode() && Defaults::unixDomainSocketsSupported();
     int port = Defaults::SERVER_PORT + srvInfo.getID();
-
-    LockByID lock(*this, INIT2);
 
 #if !JucePlugin_IsMidiEffect
     if (m_channelsOut == 0 || m_sampleRate == 0.0 || m_samplesPerBlock == 0) {
@@ -419,6 +430,7 @@ void Client::init() {
         if (useUnixDomain ? !m_cmdIn->connect(workerSocketPath) : !m_cmdIn->connect(srvInfo.getHost(), resp.port)) {
             logln("failed to setup command receive connection");
             m_cmdIn.reset();
+            return;
         }
         logln("command connection established");
 
@@ -468,11 +480,6 @@ void Client::init() {
         m_ready = true;
         m_error = false;
         m_connected = true;
-        {
-            // setServer() may have switched servers while we were connecting (e.g. on session restore)
-            std::lock_guard<std::mutex> lock(m_srvMtx);
-            m_needsReconnect = m_srvInfo.getHostAndID() != srvInfo.getHostAndID();
-        }
     } else {
         logln("connection to server failed");
     }
@@ -597,6 +604,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         if (!msgResult.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
             err = "seems like the plugin crashed the server or did not load (" + e.toString() + ")";
             logln("error: " << err);
+            m_error = true;
             return false;
         }
         auto jresult = PLD(msgResult).getJson();
@@ -609,6 +617,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         if (timeout.getMillisecondsLeft() == 0) {
             err = "failed to finish load: timeout before getting presets";
             logln(err);
+            m_error = true;
             return false;
         }
 
@@ -616,12 +625,14 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         if (!msgPresets.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
             err = "failed to read presets: " + e.toString();
             logln(err);
+            m_error = true;
             return false;
         }
         presets = StringArray::fromTokens(msgPresets.payload.getString(), "|", "");
         if (timeout.getMillisecondsLeft() == 0) {
             err = "failed to finish load: timeout before getting parameters";
             logln(err);
+            m_error = true;
             return false;
         }
 
@@ -632,6 +643,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         if (!msgParams.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
             err = "failed to read parameters: " + e.toString();
             logln(err);
+            m_error = true;
             return false;
         }
         auto jparams = msgParams.payload.getJson();
@@ -662,6 +674,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         return true;
     }
 
+    m_error = true;
     return false;
 }
 
@@ -675,7 +688,9 @@ void Client::delPlugin(int idx) {
     LockByID lock(*this, DELPLUGIN);
     msg.send(m_cmdOut.get());
     auto result = m_msgFactory.getResult(m_cmdOut.get());
-    if (nullptr != result && result->getReturnCode() > -1) {
+    if (nullptr == result) {
+        m_error = true;
+    } else if (result->getReturnCode() > -1) {
         m_latency = result->getReturnCode();
     }
 }
@@ -706,12 +721,16 @@ void Client::hidePlugin() {
 
 String Client::getPluginSettings(int idx) {
     traceScope();
-    if (!isReadyLockFree()) {
+    // not isReadyLockFree(): the settings are also fetched right before a planned reconnect
+    if (!m_connected || m_error) {
         return {};
     };
     Message<GetPluginSettings> msg(this);
     PLD(msg).setNumber(idx);
     LockByID lock(*this, GETPLUGINSETTINGS);
+    if (nullptr == m_cmdOut) {
+        return {};
+    }
     if (!msg.send(m_cmdOut.get())) {
         m_error = true;
     } else {
@@ -886,6 +905,8 @@ Array<Client::ParameterResult> Client::getAllParameterValues(int idx, int cnt) {
                 ret.add({DATA(msgVal)->paramIdx, DATA(msgVal)->channel, DATA(msgVal)->value});
             }
         } else {
+            logln("failed to read parameter value: " << err.toString());
+            m_error = true;
             break;
         }
     }
@@ -1226,7 +1247,7 @@ void Client::updateCPULoad() {
     traceScope();
     auto srvInfo = ServiceReceiver::lookupServerInfo(getServer().getHost());
     bool updated = false;
-    int now = Time::getCurrentTime().getUTCOffsetSeconds();
+    int now = (int)(Time::getMillisecondCounter() / 1000);
     if (srvInfo.isValid()) {
         traceln("updating cpu load from mDNS");
         LockByID lock(*this, UPDATECPULOAD1);
@@ -1240,8 +1261,10 @@ void Client::updateCPULoad() {
         Message<CPULoad> msg(this);
         LockByID lock(*this, UPDATECPULOAD2);
         msg.send(m_cmdOut.get());
-        msg.read(m_cmdOut.get());
-        if (m_srvLoad != PLD(msg).getFloat()) {
+        if (!msg.read(m_cmdOut.get())) {
+            logln("failed to read CPULoad message");
+            m_error = true;
+        } else if (m_srvLoad != PLD(msg).getFloat()) {
             m_srvLoad = PLD(msg).getFloat();
             updated = true;
         }

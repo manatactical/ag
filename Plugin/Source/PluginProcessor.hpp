@@ -162,6 +162,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         bool hasEditor = true;
         bool ok = false;
         String error;
+        int loadTimeouts = 0;  // loads that broke the connection, not saved
 
         json toJson() {
             auto jpresets = json::array();
@@ -285,6 +286,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     // Called by the client to trigger resyncing the remote plugin settings
     void sync();
+    void fetchPluginSettings();
 
     // Called by the client to check for failed plugins that we want to auto retry
     void autoRetry();

@@ -276,7 +276,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     float m_srvLoad = 0.0f;
     bool m_srvLocalMode = false;
     int m_srvLoadLastUpdated = 0;
-    bool m_needsReconnect = false;
+    std::atomic_bool m_needsReconnect{false};
     double m_sampleRate = 0;
     bool m_doublePrecission = false;
 

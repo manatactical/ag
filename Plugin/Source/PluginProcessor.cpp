@@ -896,7 +896,6 @@ void PluginProcessor::getStateInformation(MemoryBlock& destData) {
     auto j = getState(true);
     auto dump = j.dump();
     destData.append(dump.data(), dump.length());
-    saveConfig();
 }
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes) {
@@ -915,8 +914,17 @@ bool PluginProcessor::addLoadedPlugin(int idx, LoadedPlugin& p, AutomationParams
     logln("loading " << p.name << " (" << p.id << ")... ");
     p.scApplied = false;  // a freshly loaded server plugin starts with no extra capture area
     bool scDisabled;
-    p.ok = m_client->addPlugin(p.id, p.presets, p.params, p.hasEditor, scDisabled, p.settings, p.layout,
-                               p.monoChannels.toInt(), p.error);
+    bool wasReady = m_client->isReadyLockFree();
+    // a plugin that takes down the connection twice would make the reload repeat forever. Loading it with an empty id
+    // fails right away and still keeps its slot in the server chain.
+    bool skip = p.loadTimeouts >= 2;
+    p.ok = m_client->addPlugin(skip ? String() : p.id, p.presets, p.params, p.hasEditor, scDisabled, p.settings,
+                               p.layout, p.monoChannels.toInt(), p.error);
+    if (skip && !p.ok) {
+        p.error = "not loaded: the server did not answer twice while loading this plugin";
+    } else if (!p.ok && wasReady && !m_client->isReadyLockFree()) {
+        p.loadTimeouts++;
+    }
     if (p.ok) {
         logln("...ok");
         if (p.bypassed) {
@@ -1177,21 +1185,24 @@ void PluginProcessor::reloadChangedPlugins(std::vector<LoadedPlugin>& next) {
 void PluginProcessor::sync() {
     traceScope();
     traceln("sync mode is " << m_syncRemote);
-    if (m_loadedPluginsOk) {
-        if ((m_syncRemote == SYNC_ALWAYS || (m_syncRemote == SYNC_WITH_EDITOR && nullptr != getActiveEditor()))) {
-            std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+    if ((m_syncRemote == SYNC_ALWAYS || (m_syncRemote == SYNC_WITH_EDITOR && nullptr != getActiveEditor()))) {
+        fetchPluginSettings();
+    }
+}
 
-            for (int i = 0; i < (int)m_loadedPlugins.size(); i++) {
-                auto& plug = m_loadedPlugins[(size_t)i];
-                if (plug.ok && m_client->isReadyLockFree()) {
-                    auto settings = m_client->getPluginSettings(i);
-                    if (!m_client->isReadyLockFree()) {
-                        logln("error in sync: getPluginSettings for " << plug.name << " (" << plug.id << ") failed");
-                    }
-                    if (settings.length() > 0) {
-                        plug.settings = std::move(settings);
-                    }
-                }
+void PluginProcessor::fetchPluginSettings() {
+    traceScope();
+    // held across the requests: the chain must not be reordered in between
+    std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+    if (!m_loadedPluginsOk) {
+        return;
+    }
+    for (int i = 0; i < (int)m_loadedPlugins.size(); i++) {
+        auto& plug = m_loadedPlugins[(size_t)i];
+        if (plug.ok) {
+            auto settings = m_client->getPluginSettings(i);
+            if (settings.length() > 0) {
+                plug.settings = std::move(settings);
             }
         }
     }
@@ -1269,6 +1280,7 @@ bool PluginProcessor::loadPlugin(const ServerPlugin& plugin, const String& layou
         monoChannels = monoChannelSet.toInt();
     }
 
+    bool wasReady = m_client->isReadyLockFree();
     suspendProcessing(true);
     bool success =
         m_client->addPlugin(plugin.getId(), presets, params, hasEditor, scDisabled, {}, layout, monoChannels, err);
@@ -1284,6 +1296,9 @@ bool PluginProcessor::loadPlugin(const ServerPlugin& plugin, const String& layou
         std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
         m_loadedPlugins.emplace_back(plugin.getId(), plugin.getIdDeprecated(), plugin.getName(), layout, monoChannelSet,
                                      0, "", presets, params, false, hasEditor, success, err);
+        if (!success && wasReady && !m_client->isReadyLockFree()) {
+            m_loadedPlugins.back().loadTimeouts = 1;
+        }
         m_loadedPluginsCount++;
     }
 
@@ -1325,19 +1340,18 @@ void PluginProcessor::unloadPlugin(int idx) {
         }
     }
 
+    // server chain and local list change under one lock, sync() would mix up the slots in between
     suspendProcessing(true);
-    m_client->delPlugin(idx);
-    suspendProcessing(false);
-    updateLatency();
-
-    if (idx == m_activePlugin) {
-        m_activePlugin = -1;
-    } else if (idx < m_activePlugin) {
-        m_activePlugin--;
-    }
-
     {
         std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+        m_client->delPlugin(idx);
+
+        if (idx == m_activePlugin) {
+            m_activePlugin = -1;
+        } else if (idx < m_activePlugin) {
+            m_activePlugin--;
+        }
+
         int i = 0;
         for (auto it = m_loadedPlugins.begin(); it < m_loadedPlugins.end();) {
             if (i++ == idx) {
@@ -1347,16 +1361,18 @@ void PluginProcessor::unloadPlugin(int idx) {
                 it++;
             }
         }
-    }
 
-    // the slots behind the removed one moved up, their host automation has to follow
-    for (auto* p : getParameters()) {
-        if (auto* param = dynamic_cast<Parameter*>(p)) {
-            if (param->m_idx > idx) {
-                param->m_idx--;
+        // the slots behind the removed one moved up, their host automation has to follow
+        for (auto* p : getParameters()) {
+            if (auto* param = dynamic_cast<Parameter*>(p)) {
+                if (param->m_idx > idx) {
+                    param->m_idx--;
+                }
             }
         }
     }
+    suspendProcessing(false);
+    updateLatency();
 
     m_client->setLoadedPluginsString(getLoadedPluginsString());
 }
@@ -1408,6 +1424,8 @@ void PluginProcessor::hidePlugin(bool updateServer) {
     if (updateServer) {
         m_client->hidePlugin();
     }
+    // without an open editor sync() does not run (by default), a reload would restore stale settings
+    fetchPluginSettings();
     m_lastActivePlugin = m_activePlugin;
     m_activePlugin = -1;
 }
@@ -1522,25 +1540,25 @@ void PluginProcessor::exchangePlugins(int idxA, int idxB) {
     if (idxOk) {
         logln("exchanging plugins " << idxA << " and " << idxB);
         suspendProcessing(true);
-        m_client->exchangePlugins(idxA, idxB);
-        suspendProcessing(false);
         {
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+            m_client->exchangePlugins(idxA, idxB);
             std::swap(m_loadedPlugins[(size_t)idxA], m_loadedPlugins[(size_t)idxB]);
-        }
-        if (idxA == m_activePlugin) {
-            m_activePlugin = idxB;
-        } else if (idxB == m_activePlugin) {
-            m_activePlugin = idxA;
-        }
-        for (auto* p : getParameters()) {
-            auto* param = dynamic_cast<Parameter*>(p);
-            if (param->m_idx == idxA) {
-                param->m_idx = idxB;
-            } else if (param->m_idx == idxB) {
-                param->m_idx = idxA;
+            if (idxA == m_activePlugin) {
+                m_activePlugin = idxB;
+            } else if (idxB == m_activePlugin) {
+                m_activePlugin = idxA;
+            }
+            for (auto* p : getParameters()) {
+                auto* param = dynamic_cast<Parameter*>(p);
+                if (param->m_idx == idxA) {
+                    param->m_idx = idxB;
+                } else if (param->m_idx == idxB) {
+                    param->m_idx = idxA;
+                }
             }
         }
+        suspendProcessing(false);
     } else {
         logln("failed to exchange plugins " << idxA << " and " << idxB << ": out of range");
     }
@@ -1624,7 +1642,9 @@ void PluginProcessor::getAllParameterValues(int idx) {
     std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
     if (idx > -1 && idx < (int)m_loadedPlugins.size()) {
         auto& params = m_loadedPlugins[(size_t)idx].params;
-        int count = params.size() > 0 ? (int)(params.size() * params[0].size()) : 0;
+        // a failed slot sends no values, waiting for them would break the connection
+        bool ok = m_loadedPlugins[(size_t)idx].ok;
+        int count = ok && params.size() > 0 ? (int)(params.size() * params[0].size()) : 0;
         for (auto& res : m_client->getAllParameterValues(idx, count)) {
             if (res.channel > -1 && res.channel < (int)params.size() && res.idx > -1 &&
                 res.idx < (int)params[(size_t)res.channel].size()) {
