@@ -273,7 +273,7 @@ void ScreenRecorder::stopIfOwner(const void* owner) {
     }
 }
 
-void ScreenRecorder::resume(Rectangle<int> rect) {
+void ScreenRecorder::resume(juce::Rectangle<int> rect) {
     traceScope();
 
     if (!m_initialized) {
