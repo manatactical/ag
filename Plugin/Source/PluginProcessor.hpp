@@ -340,6 +340,8 @@ class PluginProcessor : public AudioProcessor,
     void unbypassPlugin(int idx);
     void exchangePlugins(int idxA, int idxB);
     bool enableParamAutomation(int idx, int channel, int paramIdx, int slot = -1);
+    // needs m_loadedPluginsSyncMtx, the caller has to call updateHostDisplay()
+    bool enableParamAutomationNoLock(int idx, int channel, int paramIdx, int slot);
     void disableParamAutomation(int idx, int channel, int paramIdx);
     void getAllParameterValues(int idx);
     void updateParameterValue(int idx, int channel, int paramIdx, float val, bool updateServer = true);

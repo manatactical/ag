@@ -115,6 +115,10 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
             for (auto& p : m_loadedPlugins) {
                 addLoadedPlugin(idx++, p, automationParams);
             }
+            // before m_loadedPluginsOk: an offline render continues right after it and must not lose automation values
+            for (auto& ap : automationParams) {
+                enableParamAutomationNoLock(std::get<0>(ap), std::get<1>(ap), std::get<2>(ap), std::get<3>(ap));
+            }
             // failed slots stay in the chain (the server passes audio through them), so the chain is loaded
             m_loadedPluginsOk = true;
         }
@@ -123,11 +127,11 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
         // the new stream can have a different number of buffers than the last one
         updateLatency();
 
-        runOnMsgThreadAsync([this, automationParams] {
+        runOnMsgThreadAsync([this, updateHost = !automationParams.empty()] {
             traceScope();
 
-            for (auto& ap : automationParams) {
-                enableParamAutomation(std::get<0>(ap), std::get<1>(ap), std::get<2>(ap), std::get<3>(ap));
+            if (updateHost) {
+                updateHostDisplay();
             }
 
             auto* editor = getActiveEditor();
@@ -940,6 +944,7 @@ bool PluginProcessor::addLoadedPlugin(int idx, LoadedPlugin& p, AutomationParams
     }
     if (p.ok) {
         logln("...ok");
+        p.loadTimeouts = 0;
         if (p.bypassed) {
             logln("bypassing plugin " << idx);
             m_client->bypassPlugin(idx);
@@ -1579,42 +1584,46 @@ void PluginProcessor::exchangePlugins(int idxA, int idxB) {
 
 bool PluginProcessor::enableParamAutomation(int idx, int channel, int paramIdx, int slot) {
     traceScope();
-    logln("enabling automation for plugin idx=" << idx << ", channel=" << channel << ", param index=" << paramIdx
-                                                << ", slot=" << slot);
-    bool updateHost = false;
     {
         std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
-        // runs async after (re)connecting, the chain might have changed since the assignment was collected
-        auto* param = findParameterNoLock(idx, channel, paramIdx);
-        if (nullptr == param) {
-            logln("failed to enable automation: no such parameter");
+        if (!enableParamAutomationNoLock(idx, channel, paramIdx, slot)) {
             return false;
         }
-        // the configured number of slots can grow at runtime, the parameters are only created once
-        int numSlots = jmin(m_numberOfAutomationSlots, getParameters().size());
-        Parameter* pparam = nullptr;
-        if (slot == -1) {
-            for (slot = 0; slot < numSlots; slot++) {
-                pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
-                if (pparam->m_idx == -1) {
-                    logln("  using slot " << slot);
-                    break;
-                }
-            }
-        } else {
-            pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
-        }
-        if (nullptr != pparam && slot >= 0 && slot < numSlots) {
-            pparam->m_idx = idx;
-            pparam->m_channel = channel;
-            pparam->m_paramIdx = paramIdx;
-            pparam->m_value = param->currentValue;
-            param->automationSlot = slot;
-            updateHost = true;
-        }
     }
-    if (updateHost) {
-        updateHostDisplay();
+    updateHostDisplay();
+    return true;
+}
+
+bool PluginProcessor::enableParamAutomationNoLock(int idx, int channel, int paramIdx, int slot) {
+    traceScope();
+    logln("enabling automation for plugin idx=" << idx << ", channel=" << channel << ", param index=" << paramIdx
+                                                << ", slot=" << slot);
+    // can run async after the assignment was collected, the chain might have changed since
+    auto* param = findParameterNoLock(idx, channel, paramIdx);
+    if (nullptr == param) {
+        logln("failed to enable automation: no such parameter");
+        return false;
+    }
+    // the configured number of slots can grow at runtime, the parameters are only created once
+    int numSlots = jmin(m_numberOfAutomationSlots, getParameters().size());
+    Parameter* pparam = nullptr;
+    if (slot == -1) {
+        for (slot = 0; slot < numSlots; slot++) {
+            pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
+            if (pparam->m_idx == -1) {
+                logln("  using slot " << slot);
+                break;
+            }
+        }
+    } else {
+        pparam = dynamic_cast<Parameter*>(getParameters()[slot]);
+    }
+    if (nullptr != pparam && slot >= 0 && slot < numSlots) {
+        pparam->m_idx = idx;
+        pparam->m_channel = channel;
+        pparam->m_paramIdx = paramIdx;
+        pparam->m_value = param->currentValue;
+        param->automationSlot = slot;
         return true;
     }
     logln("failed to enable automation: no slot available, "

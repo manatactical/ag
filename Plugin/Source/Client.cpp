@@ -701,7 +701,8 @@ void Client::delPlugin(int idx) {
     PLD(msg).setNumber(idx);
     LockByID lock(*this, DELPLUGIN);
     msg.send(m_cmdOut.get());
-    auto result = m_msgFactory.getResult(m_cmdOut.get());
+    // the server answers after unloading, which takes a while for a hung sandbox (one attempt waits for 1s)
+    auto result = m_msgFactory.getResult(m_cmdOut.get(), jmax(5, LOAD_PLUGIN_TIMEOUT / 1000));
     if (nullptr == result) {
         m_error = true;
     } else if (result->getReturnCode() > -1) {
