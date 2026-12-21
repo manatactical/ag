@@ -47,9 +47,12 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     ScreenRecorder();
     ~ScreenRecorder();
 
-    void start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn);
+    void start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn,
+               const void* owner = nullptr);
     void resume(juce::Rectangle<int> rect = {});
     void stop();
+    // stops only if owner started the current capture, the recorder is shared by all windows
+    void stopIfOwner(const void* owner);
 
     bool isRecording() const { return m_capture; }
 
@@ -94,6 +97,7 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     std::atomic_bool m_threadRunning{false};
     std::atomic_bool m_capture{false};
     std::mutex m_startStopMtx;
+    std::atomic<const void*> m_owner{nullptr};
 
     CaptureCallback m_captureCallback;
     ErrorCallback m_errorCallback;

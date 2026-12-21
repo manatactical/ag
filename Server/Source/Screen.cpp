@@ -40,6 +40,8 @@ std::shared_ptr<juce::Image> captureScreenNative(juce::Rectangle<int> rect) {
         if (!GetDIBits(hDC, bmap, 0, h, bd.data, &bmi, DIB_RGB_COLORS)) {
             ret.reset();
         }
+    } else {
+        ret.reset();
     }
 
     SelectObject(cDC, oldObj);
@@ -47,7 +49,7 @@ std::shared_ptr<juce::Image> captureScreenNative(juce::Rectangle<int> rect) {
     DeleteDC(cDC);
     ReleaseDC(0, hDC);
 
-    if (scaleFactor != 1.0) {
+    if (ret && scaleFactor != 1.0) {
         auto rescaled = std::make_shared<juce::Image>(ret->rescaled(rect.getWidth(), rect.getHeight()));
         return rescaled;
     }

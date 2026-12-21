@@ -150,25 +150,39 @@ void Client::run() {
                 if (nullptr != msg) {
                     switch (msg->getType()) {
                         case Key::Type:
-                            handleMessage(Message<Any>::convert<Key>(msg));
+                            if (auto m = Message<Any>::convert<Key>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case Clipboard::Type:
-                            handleMessage(Message<Any>::convert<Clipboard>(msg));
+                            if (auto m = Message<Any>::convert<Clipboard>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case ParameterValue::Type:
-                            handleMessage(Message<Any>::convert<ParameterValue>(msg));
+                            if (auto m = Message<Any>::convert<ParameterValue>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case ParameterGesture::Type:
-                            handleMessage(Message<Any>::convert<ParameterGesture>(msg));
+                            if (auto m = Message<Any>::convert<ParameterGesture>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case PluginStatus::Type:
-                            handleMessage(Message<Any>::convert<PluginStatus>(msg));
+                            if (auto m = Message<Any>::convert<PluginStatus>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case HidePlugin::Type:
-                            handleMessage(Message<Any>::convert<HidePlugin>(msg));
+                            if (auto m = Message<Any>::convert<HidePlugin>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         case ServerError::Type:
-                            handleMessage(Message<Any>::convert<ServerError>(msg));
+                            if (auto m = Message<Any>::convert<ServerError>(msg)) {
+                                handleMessage(m);
+                            }
                             break;
                         default:
                             logln("unknown message type " << msg->getType());

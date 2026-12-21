@@ -10,6 +10,7 @@
 
 #include <JuceHeader.h>
 #include <set>
+#include <bitset>
 
 #include "Utils.hpp"
 #include "ChannelSet.hpp"
@@ -128,17 +129,20 @@ class ChannelMapper : public LogTagDelegate {
         if (src == dst) {
             return;
         }
-        std::set<int> mapped;
+        // fixed-size to avoid a heap allocation per audio block; well above any channel count we support
+        std::bitset<256> mapped;
         for (int ch = 0; ch < src->getNumChannels(); ch++) {
             int chMapped = reverse ? getMappedChannelReverse(ch) : getMappedChannel(ch);
             if (chMapped > -1) {
                 copyChannel(src, ch, dst, chMapped);
-                mapped.insert(chMapped);
+                if (chMapped < (int)mapped.size()) {
+                    mapped.set((size_t)chMapped);
+                }
             }
         }
         // clear any other channel in the dst buffer, that can't be mapped
         for (int ch = 0; ch < dst->getNumChannels(); ch++) {
-            if (mapped.find(ch) == mapped.end()) {
+            if (ch >= (int)mapped.size() || !mapped.test((size_t)ch)) {
                 traceln("clearing unmapped channel " << ch);
                 dst->clear(ch, 0, dst->getNumSamples());
             }

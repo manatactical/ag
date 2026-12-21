@@ -146,6 +146,7 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     std::vector<Srv::ParameterValue> getAllParamaterValues();
 
     const String getName();
+    const String& getTraceName() const { return m_traceName; }
     bool hasEditor();
     bool supportsDoublePrecisionProcessing();
     bool isSuspended();
@@ -209,6 +210,7 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     bool m_fullscreen = false;
     bool m_prepared = false;
     String m_name;
+    String m_traceName;  // cached to avoid building the string per audio block
     String m_layout;
     ChannelSet m_monoChannels;
     std::mutex m_monoChannelsMtx;

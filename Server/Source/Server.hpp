@@ -170,6 +170,15 @@ class Server : public Thread, public LogTag {
     StreamingSocket m_masterSocket, m_masterSocketLocal;
     using WorkerList = Array<std::shared_ptr<Worker>>;
     WorkerList m_workers;
+    std::mutex m_workersMtx;
+
+    struct WorkerReaper : Thread {
+        Server& server;
+        WorkerReaper(Server& s) : Thread("WorkerReaper"), server(s) { startThread(); }
+        ~WorkerReaper() override { stopThread(-1); }
+        void run() override;
+    };
+    std::unique_ptr<WorkerReaper> m_workerReaper;
     KnownPluginList m_pluginList;
     json m_jpluginLayouts;
     std::unordered_map<String, Array<AudioProcessor::BusesLayout>> m_pluginLayouts;
@@ -211,7 +220,9 @@ class Server : public Thread, public LogTag {
     std::atomic_bool m_sandboxReady{false};
     std::atomic_bool m_sandboxConnectedToMaster{false};
     HandshakeRequest m_sandboxConfig;
+    String m_sandboxPeerHost;
     String m_sandboxHasScreen;
+    std::mutex m_sandboxHasScreenMtx;
 
     struct SandboxDeleter : Thread {
         Array<std::shared_ptr<SandboxMaster>> sandboxes;

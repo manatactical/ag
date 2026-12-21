@@ -122,17 +122,12 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
             }
             srv2->setScreenQuality(qual);
 
-            if (m_pluginFormatsTab.getVst3FoldersText().length() > 0) {
-                srv2->setVST3Folders(StringArray::fromLines(m_pluginFormatsTab.getVst3FoldersText()));
-            }
-            if (m_pluginFormatsTab.getVst2FoldersText().length() > 0) {
-                srv2->setVST2Folders(StringArray::fromLines(m_pluginFormatsTab.getVst2FoldersText()));
-            }
+            // always set, so that clearing the text removes the custom folders
+            srv2->setVST3Folders(StringArray::fromLines(m_pluginFormatsTab.getVst3FoldersText()));
+            srv2->setVST2Folders(StringArray::fromLines(m_pluginFormatsTab.getVst2FoldersText()));
             srv2->setVSTNoStandardFolders(m_pluginFormatsTab.getVstNoStandardFolders());
 
-            if (m_pluginFormatsTab.getLv2FoldersText().length() > 0) {
-                srv2->setLV2Folders(StringArray::fromLines(m_pluginFormatsTab.getLv2FoldersText()));
-            }
+            srv2->setLV2Folders(StringArray::fromLines(m_pluginFormatsTab.getLv2FoldersText()));
 
             auto offsetParts = StringArray::fromTokens(m_screenCapturingTab.getMouseOffsetXYText(), "x", "");
             if (offsetParts.size() >= 2) {

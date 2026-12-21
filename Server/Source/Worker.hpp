@@ -25,7 +25,8 @@ class Worker : public Thread, public LogTag {
     static std::atomic_uint32_t count;
     static std::atomic_uint32_t runCount;
 
-    Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime = 0);
+    Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime = 0,
+           const String& peerHost = {});
 
     ~Worker() override;
     void run() override;
@@ -70,6 +71,10 @@ class Worker : public Thread, public LogTag {
     MessageFactory m_msgFactory;
     bool m_noPluginListFilter = false;
     int m_sandboxModeRuntime = 0;
+    String m_peerHost;
+
+    template <typename T>
+    void dispatch(const std::shared_ptr<Message<Any>>& msg);
 
     struct KeyWatcher : KeyListener {
         Worker* worker;

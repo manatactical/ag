@@ -59,8 +59,11 @@ class App : public JUCEApplication, public MenuBarModel, public LogTag {
 
     void prepareShutdown(uint32 exitCode = 0);
     const KnownPluginList& getPluginList();
-    void restartServer(bool rescan = false);
-    std::shared_ptr<Server> getServer() { return m_server; }
+    void restartServer(bool rescan = false, bool wipeCache = false);
+    std::shared_ptr<Server> getServer() {
+        std::lock_guard<std::mutex> lock(m_serverMtx);
+        return m_server;
+    }
 
     void showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> proc, ProcessorWindow::CaptureCallbackFFmpeg func,
                     std::function<void()> onHide, int x = 0, int y = 0);
@@ -100,6 +103,10 @@ class App : public JUCEApplication, public MenuBarModel, public LogTag {
 
   private:
     std::shared_ptr<Server> m_server;
+    std::mutex m_serverMtx;  // m_server is swapped by the restart thread
+    std::atomic_bool m_restarting{false};
+    std::atomic_bool m_shuttingDown{false};
+    std::shared_ptr<Server> takeServerForShutdown();
     std::unique_ptr<std::thread> m_child;
     std::atomic_bool m_stopChild{false};
     std::atomic_bool m_preparingShutdown{false};

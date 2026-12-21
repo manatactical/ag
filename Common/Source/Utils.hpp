@@ -426,7 +426,7 @@ inline json jsonReadFile(const String& filename, bool binary, String* err = null
                 } else {
                     return json::parse(fis.readEntireStreamAsString().toStdString());
                 }
-            } catch (json::parse_error& e) {
+            } catch (json::exception& e) {
                 logln("parsing json file " << filename << " failed: " << e.what());
                 setErr(e.what());
             }
@@ -442,21 +442,29 @@ inline json jsonReadFile(const String& filename, bool binary, String* err = null
 
 inline void jsonWriteFile(const String& filename, const json& j, bool binary) {
     File file(filename);
-    if (file.exists()) {
-        file.deleteFile();
-    } else {
-        file.create();
-    }
+    // write to a temp file first, so a crash mid-write can't destroy the existing file
+    TemporaryFile tmp(file);
     try {
-        FileOutputStream fos(file);
-        if (binary) {
-            std::vector<uint8> data;
-            if (!j.empty()) {
-                json::to_msgpack(j, data);
+        bool ok = false;
+        {
+            FileOutputStream fos(tmp.getFile());
+            if (fos.openedOk()) {
+                if (binary) {
+                    std::vector<uint8> data;
+                    if (!j.empty()) {
+                        json::to_msgpack(j, data);
+                    }
+                    ok = fos.write(data.data(), data.size());
+                } else {
+                    ok = fos.writeText(j.dump(4), false, false, "\n");
+                }
+                fos.flush();
+                ok = ok && fos.getStatus().wasOk();
             }
-            fos.write(data.data(), data.size());
-        } else {
-            fos.writeText(j.dump(4), false, false, "\n");
+        }
+        if (!ok || !tmp.overwriteTargetFileWithTemporary()) {
+            setLogTagStatic("utils");
+            logln("failed to write json file " << filename);
         }
     } catch (const json::exception& e) {
         setLogTagStatic("utils");
@@ -759,6 +767,16 @@ class SafeHashMap {
     V& operator[](const K& key) {
         std::lock_guard<std::mutex> lock(m_mtx);
         return m_elements[key];
+    }
+
+    bool get(const K& key, V& out) const {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        auto it = m_elements.find(key);
+        if (it == m_elements.end()) {
+            return false;
+        }
+        out = it->second;
+        return true;
     }
 
     V operator[](const K& key) const {

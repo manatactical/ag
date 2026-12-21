@@ -26,7 +26,8 @@ namespace e47 {
 std::atomic_uint32_t Worker::count{0};
 std::atomic_uint32_t Worker::runCount{0};
 
-Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime)
+Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeRequest& cfg, int sandboxModeRuntime,
+               const String& peerHost)
     : Thread("Worker"),
       LogTag("worker"),
       m_masterSocket(masterSocket),
@@ -35,6 +36,7 @@ Worker::Worker(std::shared_ptr<StreamingSocket> masterSocket, const HandshakeReq
       m_screen(std::make_shared<ScreenWorker>(this)),
       m_msgFactory(this),
       m_sandboxModeRuntime(sandboxModeRuntime),
+      m_peerHost(peerHost),
       m_keyWatcher(std::make_unique<KeyWatcher>(this)),
       m_clipboardTracker(std::make_unique<ClipboardTracker>(this)) {
     traceScope();
@@ -69,6 +71,35 @@ void Worker::run() {
         }
     });
 
+    // make sure every exit path (early returns included) unregisters the callback and decrements runCount
+    struct Cleanup {
+        Worker* w;
+        ~Cleanup() {
+            getApp()->setWorkerErrorCallback(w->getThreadId(), nullptr);
+            runCount--;
+        }
+    } cleanup{this};
+
+    // accept a connection, but only from the host that did the handshake (if known)
+    auto acceptPeer = [this](int timeoutMs) -> StreamingSocket* {
+        // a stray connector must not abort the session: keep accepting until the deadline
+        auto deadline = Time::getMillisecondCounter() + (uint32)timeoutMs;
+        int left = timeoutMs;
+        while (left > 0) {
+            auto* s = accept(m_masterSocket.get(), left);
+            if (nullptr == s) {
+                return nullptr;
+            }
+            if (m_peerHost.isEmpty() || s->getHostName() == m_peerHost) {
+                return s;
+            }
+            logln("rejecting connection from unexpected host " << s->getHostName());
+            delete s;
+            left = (int)(deadline - Time::getMillisecondCounter());
+        }
+        return nullptr;
+    };
+
     m_noPluginListFilter = m_cfg.isFlag(HandshakeRequest::NO_PLUGINLIST_FILTER);
 
     // set master socket non-blocking
@@ -76,7 +107,7 @@ void Worker::run() {
         logln("failed to set master socket non-blocking");
     }
 
-    m_cmdIn.reset(accept(m_masterSocket.get(), 5000));
+    m_cmdIn.reset(acceptPeer(5000));
     if (nullptr != m_cmdIn && m_cmdIn->isConnected()) {
         logln("client connected " << m_cmdIn->getHostName());
     } else {
@@ -85,8 +116,8 @@ void Worker::run() {
     }
 
     // command sending socket
-    m_cmdOut.reset(accept(m_masterSocket.get(), 2000));
-    if (nullptr == m_cmdIn || !m_cmdIn->isConnected()) {
+    m_cmdOut.reset(acceptPeer(2000));
+    if (nullptr == m_cmdOut || !m_cmdOut->isConnected()) {
         logln("failed to establish command connection");
         return;
     }
@@ -94,7 +125,7 @@ void Worker::run() {
     std::unique_ptr<StreamingSocket> sock;
 
     // start audio processing
-    sock.reset(accept(m_masterSocket.get(), 2000));
+    sock.reset(acceptPeer(2000));
     if (nullptr != sock && sock->isConnected()) {
         m_audio->init(std::move(sock), m_cfg);
         auto opts =
@@ -106,7 +137,7 @@ void Worker::run() {
 
     // start screen capturing
     if (m_sandboxModeRuntime != Server::SANDBOX_PLUGIN) {
-        sock.reset(accept(m_masterSocket.get(), 2000));
+        sock.reset(acceptPeer(2000));
         if (nullptr != sock && sock->isConnected()) {
             m_screen->init(std::move(sock));
             m_screen->startThread();
@@ -134,79 +165,79 @@ void Worker::run() {
         if (nullptr != msg) {
             switch (msg->getType()) {
                 case Quit::Type:
-                    handleMessage(Message<Any>::convert<Quit>(msg));
+                    dispatch<Quit>(msg);
                     break;
                 case AddPlugin::Type:
-                    handleMessage(Message<Any>::convert<AddPlugin>(msg));
+                    dispatch<AddPlugin>(msg);
                     break;
                 case DelPlugin::Type:
-                    handleMessage(Message<Any>::convert<DelPlugin>(msg));
+                    dispatch<DelPlugin>(msg);
                     break;
                 case EditPlugin::Type:
-                    handleMessage(Message<Any>::convert<EditPlugin>(msg));
+                    dispatch<EditPlugin>(msg);
                     break;
                 case HidePlugin::Type:
-                    handleMessage(Message<Any>::convert<HidePlugin>(msg));
+                    dispatch<HidePlugin>(msg);
                     break;
                 case Mouse::Type:
-                    handleMessage(Message<Any>::convert<Mouse>(msg));
+                    dispatch<Mouse>(msg);
                     break;
                 case Key::Type:
-                    handleMessage(Message<Any>::convert<Key>(msg));
+                    dispatch<Key>(msg);
                     break;
                 case GetPluginSettings::Type:
-                    handleMessage(Message<Any>::convert<GetPluginSettings>(msg));
+                    dispatch<GetPluginSettings>(msg);
                     break;
                 case SetPluginSettings::Type:
-                    handleMessage(Message<Any>::convert<SetPluginSettings>(msg));
+                    dispatch<SetPluginSettings>(msg);
                     break;
                 case BypassPlugin::Type:
-                    handleMessage(Message<Any>::convert<BypassPlugin>(msg));
+                    dispatch<BypassPlugin>(msg);
                     break;
                 case UnbypassPlugin::Type:
-                    handleMessage(Message<Any>::convert<UnbypassPlugin>(msg));
+                    dispatch<UnbypassPlugin>(msg);
                     break;
                 case ExchangePlugins::Type:
-                    handleMessage(Message<Any>::convert<ExchangePlugins>(msg));
+                    dispatch<ExchangePlugins>(msg);
                     break;
                 case RecentsList::Type:
-                    handleMessage(Message<Any>::convert<RecentsList>(msg));
+                    dispatch<RecentsList>(msg);
                     break;
                 case Preset::Type:
-                    handleMessage(Message<Any>::convert<Preset>(msg));
+                    dispatch<Preset>(msg);
                     break;
                 case ParameterValue::Type:
-                    handleMessage(Message<Any>::convert<ParameterValue>(msg));
+                    dispatch<ParameterValue>(msg);
                     break;
                 case GetParameterValue::Type:
-                    handleMessage(Message<Any>::convert<GetParameterValue>(msg));
+                    dispatch<GetParameterValue>(msg);
                     break;
                 case GetAllParameterValues::Type:
-                    handleMessage(Message<Any>::convert<GetAllParameterValues>(msg));
+                    dispatch<GetAllParameterValues>(msg);
                     break;
                 case UpdateScreenCaptureArea::Type:
-                    handleMessage(Message<Any>::convert<UpdateScreenCaptureArea>(msg));
+                    dispatch<UpdateScreenCaptureArea>(msg);
                     break;
                 case Rescan::Type:
-                    handleMessage(Message<Any>::convert<Rescan>(msg));
+                    dispatch<Rescan>(msg);
                     break;
                 case Restart::Type:
-                    handleMessage(Message<Any>::convert<Restart>(msg));
+                    dispatch<Restart>(msg);
                     break;
                 case CPULoad::Type:
-                    handleMessage(Message<Any>::convert<CPULoad>(msg));
+                    dispatch<CPULoad>(msg);
                     break;
                 case PluginList::Type:
-                    handleMessage(Message<Any>::convert<PluginList>(msg));
+                    dispatch<PluginList>(msg);
                     break;
                 case GetScreenBounds::Type:
-                    handleMessage(Message<Any>::convert<GetScreenBounds>(msg));
+                    dispatch<GetScreenBounds>(msg);
                     break;
                 case Clipboard::Type:
-                    handleMessage(Message<Any>::convert<Clipboard>(msg));
+                    dispatch<Clipboard>(msg);
                     break;
                 case SetMonoChannels::Type:
-                    handleMessage(Message<Any>::convert<SetMonoChannels>(msg));
+                    dispatch<SetMonoChannels>(msg);
                     break;
                 default:
                     logln("unknown message type " << msg->getType());
@@ -216,8 +247,6 @@ void Worker::run() {
             break;
         }
     }
-
-    getApp()->setWorkerErrorCallback(getThreadId(), nullptr);
 
     if (nullptr != m_screen) {
         if (m_activeEditorIdx > -1) {
@@ -233,7 +262,16 @@ void Worker::run() {
     }
 
     logln("command processor terminated");
-    runCount--;
+}
+
+template <typename T>
+void Worker::dispatch(const std::shared_ptr<Message<Any>>& msg) {
+    auto m = Message<Any>::convert<T>(msg);
+    if (nullptr == m) {
+        logln("invalid message of type " << msg->getType());
+        return;
+    }
+    handleMessage(m);
 }
 
 void Worker::shutdown() {
@@ -561,12 +599,8 @@ void Worker::handleMessage(std::shared_ptr<Message<Rescan>> msg) {
     bool wipe = pPLD(msg).getNumber() == 1;
     runOnMsgThreadAsync([this, wipe] {
         traceScope();
-        if (wipe) {
-            if (auto srv = getApp()->getServer()) {
-                srv->saveKnownPluginList(true);
-            }
-        }
-        getApp()->restartServer(true);
+        // the wipe happens inside restartServer once the old server has shut down
+        getApp()->restartServer(true, wipe);
     });
 }
 

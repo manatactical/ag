@@ -305,16 +305,32 @@ void ProcessorClient::run() {
             if (nullptr != msg) {
                 switch (msg->getType()) {
                     case Key::Type:
-                        handleMessage(Message<Any>::convert<Key>(msg));
+                        if (auto m = Message<Any>::convert<Key>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed Key message");
+                        }
                         break;
                     case ParameterValue::Type:
-                        handleMessage(Message<Any>::convert<ParameterValue>(msg));
+                        if (auto m = Message<Any>::convert<ParameterValue>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed ParameterValue message");
+                        }
                         break;
                     case ParameterGesture::Type:
-                        handleMessage(Message<Any>::convert<ParameterGesture>(msg));
+                        if (auto m = Message<Any>::convert<ParameterGesture>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed ParameterGesture message");
+                        }
                         break;
                     case ScreenBounds::Type:
-                        handleMessage(Message<Any>::convert<ScreenBounds>(msg));
+                        if (auto m = Message<Any>::convert<ScreenBounds>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed ScreenBounds message");
+                        }
                         break;
                     default:
                         logln("unknown message type " << msg->getType());
@@ -634,11 +650,17 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 
     int sendBufChannels = m_activeChannels.getNumActiveChannelsCombined();
     AudioBuffer<T>* sendBuffer;
-    std::unique_ptr<AudioBuffer<T>> tmpBuffer;
 
     if (sendBufChannels != buffer.getNumChannels()) {
-        tmpBuffer = std::make_unique<AudioBuffer<T>>(sendBufChannels, buffer.getNumSamples());
-        sendBuffer = tmpBuffer.get();
+        auto& tmpBuffer = [this]() -> AudioBuffer<T>& {
+            if constexpr (std::is_same_v<T, float>) {
+                return m_sendBufferF;
+            } else {
+                return m_sendBufferD;
+            }
+        }();
+        tmpBuffer.setSize(sendBufChannels, buffer.getNumSamples(), false, false, true);
+        sendBuffer = &tmpBuffer;
     } else {
         sendBuffer = &buffer;
     }

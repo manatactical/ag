@@ -86,7 +86,8 @@ void AudioWorker::run() {
         processingThresholdMs = srv->getProcessingTraceTresholdMs();
     }
     if (processingThresholdMs <= 0.0) {
-        processingThresholdMs = m_samplesPerBlock / m_sampleRate * 1000 - 1;
+        // small blocks would otherwise yield a ~0 threshold and trace-log every block on the audio thread
+        processingThresholdMs = jmax(5.0, m_samplesPerBlock / m_sampleRate * 1000 - 1);
     }
 
     MessageHelper::Error e;
@@ -177,7 +178,7 @@ void AudioWorker::processBlock(AudioBuffer<T>& buffer, MidiBuffer& midi) {
     } else {
         // we received fewer channels, now we need to map the input/output data
         auto* procBuffer = getProcBuffer<T>();
-        procBuffer->setSize(numChannels, buffer.getNumSamples());
+        procBuffer->setSize(numChannels, buffer.getNumSamples(), false, false, true);
         if (m_activeChannels.getNumActiveChannels(true) > 0) {
             m_channelMapper.map(&buffer, procBuffer);
             TimeTrace::addTracePoint("pb_ch_map");

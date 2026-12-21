@@ -29,6 +29,13 @@
 
 namespace e47 {
 
+static void setNoSigPipe([[maybe_unused]] int handle) {
+#ifdef JUCE_MAC
+    int one = 1;
+    setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+}
+
 struct ScanPipeHdr {
     enum Type : uint8 { LOAD_START, LOAD_FINISHED, SHELL };
     Type type;
@@ -134,7 +141,7 @@ void Server::loadConfig() {
     }
 
     m_screenCapturingFFmpeg = jsonGetValue(cfg, "ScreenCapturingFFmpeg", m_screenCapturingFFmpeg);
-    String encoder = "webp";
+    // the plugin can only decode webp, so MJPEG would break the remote editor
     m_screenCapturingFFmpegEncMode = ScreenRecorder::WEBP;
     m_screenCapturingOff = jsonGetValue(cfg, "ScreenCapturingOff", m_screenCapturingOff);
     m_screenCapturingFFmpegQuality = jsonGetValue(cfg, "ScreenCapturingFFmpegQual", m_screenCapturingFFmpegQuality);
@@ -142,7 +149,7 @@ void Server::loadConfig() {
     if (m_screenCapturingOff || m_sandboxModeRuntime == SANDBOX_PLUGIN) {
         scmode = "off";
     } else if (m_screenCapturingFFmpeg) {
-        scmode = "ffmpeg (" + encoder + ")";
+        scmode = "ffmpeg (webp)";
         runOnMsgThreadAsync([this] {
             traceScope();
             ScreenRecorder::initialize(m_screenCapturingFFmpegEncMode, m_screenCapturingFFmpegQuality);
@@ -234,12 +241,7 @@ void Server::saveConfig() {
 
     File cfg(Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", String(getId())}}));
     logln("saving config to " << cfg.getFullPathName());
-    if (cfg.exists()) {
-        cfg.deleteFile();
-    }
-    cfg.create();
-    FileOutputStream fos(cfg);
-    fos.writeText(j.dump(4), false, false, "\n");
+    jsonWriteFile(cfg.getFullPathName(), j, false);
 }
 
 int Server::getId(bool ignoreOpts) const {
@@ -292,16 +294,14 @@ void Server::loadKnownPluginList() {
         auto it = dedupMap.find(pluginId);
         if (it != dedupMap.end()) {
             auto& descExists = it->second;
-            if (desc.version.compare(descExists.version) < 0) {
+            if (desc.version.compareNatural(descExists.version) < 0) {
                 // existing one is newer, remove current
                 updateDedupMap = false;
                 m_pluginList.removeType(desc);
-                m_jpluginLayouts.erase(pluginId.toStdString());
                 logln("  info: ignoring " << desc.descriptiveName << " (" << desc.version << ") due to newer version");
             } else {
                 // existing one is older, keep current
                 m_pluginList.removeType(descExists);
-                m_jpluginLayouts.erase(Processor::createPluginID(descExists).toStdString());
                 logln("  info: ignoring " << descExists.descriptiveName << " (" << descExists.version
                                           << ") due to newer version");
             }
@@ -432,7 +432,9 @@ void Server::saveKnownPluginList(KnownPluginList& plist, json& playouts, int srv
     File cacheFile(Defaults::getConfigFileName(Defaults::ConfigPluginCache, {{"id", String(srvId)}}));
     logln("writing plugins cache to " << cacheFile.getFullPathName());
     auto xml = plist.createXml();
-    if (!xml->writeTo(cacheFile)) {
+    // write to a temp file first, so a crash mid-write can't corrupt the existing cache
+    TemporaryFile tmpCache(cacheFile);
+    if (!xml->writeTo(tmpCache.getFile()) || !tmpCache.overwriteTargetFileWithTemporary()) {
         logln("failed to store plugin cache");
     }
 
@@ -490,20 +492,43 @@ void Server::setName(const String& name) {
     logln("setting server name to " << name);
 }
 
+void Server::WorkerReaper::run() {
+    while (!threadShouldExit()) {
+        // destroy dead workers here, their destructors wait for threads and must not stall the accept loop
+        WorkerList dead;
+        {
+            std::lock_guard<std::mutex> lock(server.m_workersMtx);
+            for (int i = 0; i < server.m_workers.size();) {
+                if (!server.m_workers.getReference(i)->isThreadRunning()) {
+                    dead.add(server.m_workers.getReference(i));
+                    server.m_workers.remove(i);
+                } else {
+                    i++;
+                }
+            }
+        }
+        dead.clear();
+        sleepExitAware(100);
+    }
+}
+
 void Server::shutdownWorkers() {
-    logln("shutting down " << m_workers.size() << " workers");
-    for (auto& w : m_workers) {
+    WorkerList workers;
+    {
+        std::lock_guard<std::mutex> lock(m_workersMtx);
+        workers.swapWith(m_workers);
+    }
+    logln("shutting down " << workers.size() << " workers");
+    for (auto& w : workers) {
         logln("shutting down worker " << String::toHexString(w->getTagId())
                                       << ", isRunning=" << (int)w->isThreadRunning());
         w->shutdown();
     }
 
-    logln("waiting for " << m_workers.size() << " workers");
-    for (auto& w : m_workers) {
+    logln("waiting for " << workers.size() << " workers");
+    for (auto& w : workers) {
         w->waitForThreadToExit(-1);
     }
-
-    m_workers.clear();
 }
 
 bool Server::shouldExclude(const String& name, const String& id) {
@@ -641,7 +666,7 @@ bool Server::scanPlugin(const String& id, const String& format, int srvId, bool 
             out << " (" << format.toLowerCase() << ")";
             ScanPipeHdr hdr;
             hdr.type = ScanPipeHdr::SHELL;
-            hdr.len = out.length();
+            hdr.len = (int)out.getNumBytesAsUTF8();
             pipe.write(&hdr, sizeof(hdr), 100);
             pipe.write(out.toRawUTF8(), hdr.len, 100);
         }
@@ -741,7 +766,7 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
 
         FnThread outputReader(
             [this, &pipe, &proc, &secondsLeft, name, secs = secondsPerPlugin, onShellPlugin] {
-                std::vector<char> buf(256);
+                std::vector<char> buf(4096);
                 std::unique_ptr<TimeStatistic::Timeout> loadTimeout;
                 String lastShellName;
                 while (proc.isRunning() && !currentThreadShouldExit()) {
@@ -755,9 +780,12 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
                                 loadTimeout.reset();
                                 break;
                             case ScanPipeHdr::SHELL:
+                                if (hdr.len < 0 || (size_t)hdr.len >= buf.size()) {
+                                    logln("error: invalid shell name length " << hdr.len);
+                                    break;
+                                }
                                 if (pipe.read(buf.data(), hdr.len, 1000) == hdr.len) {
-                                    buf[(size_t)hdr.len] = 0;
-                                    lastShellName = buf.data();
+                                    lastShellName = String::fromUTF8(buf.data(), hdr.len);
                                     // let the scanner know, that the current plugin is a shell and has plugins inside
                                     onShellPlugin(lastShellName);
                                     // increase the timeout as there might be mutliple plugins per shell
@@ -794,7 +822,7 @@ void Server::scanNextPlugin(const String& id, const String& name, const String& 
 
                 numTimeouts++;
 
-                if (!secondRun && numTimeouts > 9) {
+                if (numTimeouts > 9) {
                     // In case the timeout thread is not able to kill the process (I've seen some waves shells on
                     // Windows hanging the process) our last resort is killing it from here.
                     proc.kill();
@@ -940,7 +968,7 @@ void Server::scanForPlugins(const std::vector<String>& include) {
 
         bool excluded = shouldExclude(name, fileOrId, include);
         if ((nullptr == pluginDesc || fmt->pluginNeedsRescanning(*pluginDesc)) &&
-            !m_pluginList.getBlacklistedFiles().contains(fileOrId) && newBlacklistedPlugins.count(fileOrId) == 0 &&
+            !m_pluginList.getBlacklistedFiles().contains(fileOrId) && newBlacklistedPlugins.count(getPluginName(fileOrId, pluginDesc.get())) == 0 &&
             !excluded) {
             ScanThread* scanThread = nullptr;
             String* inProgressName = nullptr;
@@ -1096,6 +1124,7 @@ void Server::checkPort() {
     args.add("-nP");
     args.add("-iTCP:" + String(port));
     if (proc.start(args, ChildProcess::wantStdOut)) {
+        bool killed = false;
         std::regex re("^[^ ]+ +(\\d+) +.*\\(LISTEN\\)$");
         std::smatch match;
         auto out = proc.readAllProcessOutput();
@@ -1106,9 +1135,12 @@ void Server::checkPort() {
                 logln("about to kill process " << pid << " that blocks server port " << port);
                 ChildProcess kproc;
                 kproc.start("kill " + pid);
+                killed = true;
             }
         }
-        sleep(3000);
+        if (killed) {
+            sleep(3000);
+        }
     }
 #elif JUCE_WINDOWS
     args.add("powershell");
@@ -1121,8 +1153,8 @@ void Server::checkPort() {
             logln("about to kill process " << pid << " that blocks server port " << port);
             ChildProcess kproc;
             kproc.start("taskkill /T /F /PID " + String(pid));
+            sleep(3000);
         }
-        sleep(3000);
     }
 #endif
 }
@@ -1159,9 +1191,7 @@ void Server::runServer() {
 
     getApp()->hideSplashWindow(1000);
 
-#ifndef JUCE_WINDOWS
-    setsockopt(m_masterSocket.getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, nullptr, 0);
-#endif
+    setNoSigPipe(m_masterSocket.getRawSocketHandle());
 
     setNonBlocking(m_masterSocket.getRawSocketHandle());
 
@@ -1205,6 +1235,7 @@ void Server::runServer() {
     logln("creating listener " << (m_host.length() == 0 ? "*" : m_host) << ":" << (m_port + getId()));
     if (m_masterSocket.createListener6(m_port + getId(), m_host)) {
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
+        m_workerReaper = std::make_unique<WorkerReaper>(*this);
         while (!threadShouldExit()) {
             StreamingSocket* clnt = nullptr;
             bool isLocal = false;
@@ -1218,9 +1249,16 @@ void Server::runServer() {
             }
             if (nullptr != clnt) {
                 HandshakeRequest cfg;
-                int len = clnt->read(&cfg, sizeof(cfg), true);
-                bool handshakeOk = true;
-                if (len > 0) {
+                // shortcut: inline handshake read still blocks the accept loop up to 500 ms per idle connector; move to a thread if that becomes a problem
+                bool handshakeOk = e47::read(clnt, &cfg, sizeof(cfg), 500);
+                if (handshakeOk && (cfg.channelsIn < 0 || cfg.channelsIn > Defaults::PLUGIN_CHANNELS_MAX ||
+                                    cfg.channelsOut < 0 || cfg.channelsOut > Defaults::PLUGIN_CHANNELS_MAX ||
+                                    cfg.channelsSC < 0 || cfg.channelsSC > Defaults::PLUGIN_CHANNELS_MAX ||
+                                    !(cfg.sampleRate >= 8000.0 && cfg.sampleRate <= 768000.0) ||
+                                    cfg.samplesPerBlock < 1 || cfg.samplesPerBlock > 65536)) {
+                    logln("client " << clnt->getHostName() << " sent an invalid handshake");
+                    handshakeOk = false;
+                } else if (handshakeOk) {
                     if (cfg.version >= AG_PROTOCOL_VERSION) {
                         logln("new client " << clnt->getHostName());
                         logln("  version                   = " << cfg.version);
@@ -1266,8 +1304,6 @@ void Server::runServer() {
                         logln("client " << clnt->getHostName() << " with old protocol version");
                         handshakeOk = false;
                     }
-                } else {
-                    handshakeOk = false;
                 }
 
                 if (!handshakeOk) {
@@ -1284,14 +1320,20 @@ void Server::runServer() {
                         num++;
                         id = String::toHexString(cfg.clientId) + "-" + String(num);
                     }
+                    // the callback owns the socket, so every path (including a sandbox dying before it reports its
+                    // port) frees it
+                    // the sandbox worker must only accept the host that did the handshake
+                    auto peerHost = isLocal ? String() : clnt->getHostName();
+                    std::shared_ptr<StreamingSocket> clntPtr(clnt);
+                    clnt = nullptr;
                     auto sandbox = std::make_shared<SandboxMaster>(*this, id);
                     logln("creating sandbox " << id);
                     if (sandbox->launchWorkerProcess(
                             File::getSpecialLocation(File::currentExecutableFile), Defaults::SANDBOX_CMD_PREFIX,
                             {"-id", String(getId()), "-islocal", String((int)isLocal), "-clientid", id}, 3000, 30000)) {
-                        sandbox->onPortReceived = [this, id, clnt](int sandboxPort) {
+                        sandbox->onPortReceived = [this, id, clntPtr](int sandboxPort) {
                             traceScope();
-                            if (!sendHandshakeResponse(clnt, true, sandboxPort)) {
+                            if (!sendHandshakeResponse(clntPtr.get(), true, sandboxPort)) {
                                 logln("failed to send handshake response for sandbox " << id);
                                 std::shared_ptr<SandboxMaster> deleter;
                                 if (m_sandboxes.getAndRemove(id, deleter)) {
@@ -1299,23 +1341,26 @@ void Server::runServer() {
                                     m_sandboxDeleter->add(std::move(deleter));
                                 }
                             }
-                            clnt->close();
-                            delete clnt;
+                            clntPtr->close();
                         };
-                        if (sandbox->send(SandboxMessage(SandboxMessage::CONFIG, cfg.toJson()), nullptr, true)) {
+                        auto jcfg = cfg.toJson();
+                        jcfg["peerHost"] = peerHost.toStdString();
+                        if (sandbox->send(SandboxMessage(SandboxMessage::CONFIG, jcfg), nullptr, true)) {
                             m_sandboxes[id] = std::move(sandbox);
                         } else {
                             logln("failed to send message to sandbox");
+                            clntPtr->close();
+                            sandbox->terminate();
+                            m_sandboxDeleter->add(std::move(sandbox));
                         }
                     } else {
                         logln("failed to launch sandbox");
+                        clntPtr->close();
                     }
                 } else {
                     auto workerMasterSocket = std::make_shared<StreamingSocket>();
 
-#ifndef JUCE_WINDOWS
-                    setsockopt(workerMasterSocket->getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, nullptr, 0);
-#endif
+                    setNoSigPipe(workerMasterSocket->getRawSocketHandle());
 
                     int workerPort = 0;
 
@@ -1336,32 +1381,27 @@ void Server::runServer() {
                         continue;
                     }
 
+                    // only the host that did the handshake may connect to the worker port
+                    auto peerHost = clnt->getHostName();
                     clnt->close();
                     delete clnt;
 
-                    auto w = std::make_shared<Worker>(workerMasterSocket, cfg);
+                    auto w = std::make_shared<Worker>(workerMasterSocket, cfg, 0, isLocal ? String() : peerHost);
                     w->startThread();
+                    std::lock_guard<std::mutex> lock(m_workersMtx);
                     m_workers.add(w);
-                    // lazy cleanup
-                    std::shared_ptr<WorkerList> deadWorkers = std::make_shared<WorkerList>();
-                    for (int i = 0; i < m_workers.size();) {
-                        if (!m_workers.getReference(i)->isThreadRunning()) {
-                            deadWorkers->add(m_workers.getReference(i));
-                            m_workers.remove(i);
-                        } else {
-                            i++;
-                        }
-                    }
-                    traceln("about to remove " << deadWorkers->size() << " dead workers");
-                    deadWorkers->clear();
                 }
             }
         }
 
+        m_workerReaper.reset();
         shutdownWorkers();
 
         if (m_sandboxes.size() > 0) {
             for (auto pair : m_sandboxes) {
+                if (nullptr == pair.second) {
+                    continue;
+                }
                 pair.second->terminate();
                 m_sandboxDeleter->add(pair.second);
             }
@@ -1407,9 +1447,7 @@ void Server::runSandboxChain() {
 
     auto workerMasterSocket = std::make_shared<StreamingSocket>();
 
-#ifndef JUCE_WINDOWS
-    setsockopt(workerMasterSocket->getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, nullptr, 0);
-#endif
+    setNoSigPipe(workerMasterSocket->getRawSocketHandle());
 
     if (!createWorkerListener(workerMasterSocket, getOpt("isLocal", false), m_port)) {
         logln("failed to create worker listener");
@@ -1446,10 +1484,13 @@ void Server::runSandboxChain() {
 
     if (!threadShouldExit()) {
         logln("creating worker");
-        auto w = std::make_shared<Worker>(workerMasterSocket, m_sandboxConfig);
+        auto w = std::make_shared<Worker>(workerMasterSocket, m_sandboxConfig, 0, m_sandboxPeerHost);
         w->startThread();
         if (w->isThreadRunning()) {
-            m_workers.add(w);
+            {
+                std::lock_guard<std::mutex> lock(m_workersMtx);
+                m_workers.add(w);
+            }
 
             auto audioTime = Metrics::getStatistic<TimeStatistic>("audio");
             auto bytesOutMeter = Metrics::getStatistic<Meter>("NetBytesOut");
@@ -1494,9 +1535,7 @@ void Server::runSandboxPlugin() {
 
     auto workerMasterSocket = std::make_shared<StreamingSocket>();
 
-#ifndef JUCE_WINDOWS
-    setsockopt(workerMasterSocket->getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, nullptr, 0);
-#endif
+    setNoSigPipe(workerMasterSocket->getRawSocketHandle());
 
     if (!jsonHasValue(m_opts, "config")) {
         logln("missing parameter config");
@@ -1544,7 +1583,10 @@ void Server::runSandboxPlugin() {
     auto w = std::make_shared<Worker>(workerMasterSocket, m_sandboxConfig, m_sandboxModeRuntime);
     w->startThread();
     if (w->isThreadRunning()) {
-        m_workers.add(w);
+        {
+            std::lock_guard<std::mutex> lock(m_workersMtx);
+            m_workers.add(w);
+        }
 
         while (w->isThreadRunning() && !threadShouldExit()) {
             sleepExitAware(100);
@@ -1601,14 +1643,22 @@ bool Server::createWorkerListener(std::shared_ptr<StreamingSocket> sock, bool is
 void Server::handleMessageFromSandbox(SandboxMaster& sandbox, const SandboxMessage& msg) {
     traceScope();
     if (msg.type == SandboxMessage::SHOW_EDITOR) {
-        if (!m_screenLocalMode && m_sandboxHasScreen.isNotEmpty() && m_sandboxHasScreen != sandbox.id) {
-            if (auto sb = m_sandboxes[m_sandboxHasScreen]) {
-                sb->send(SandboxMessage(SandboxMessage::HIDE_EDITOR, {}));
-            }
+        String prev;
+        {
+            std::lock_guard<std::mutex> lock(m_sandboxHasScreenMtx);
+            prev = m_sandboxHasScreen;
+            m_sandboxHasScreen = sandbox.id;
         }
-        m_sandboxHasScreen = sandbox.id;
-    } else if (msg.type == SandboxMessage::HIDE_EDITOR && m_sandboxHasScreen == sandbox.id) {
-        m_sandboxHasScreen.clear();
+        // operator[] would insert a null entry for an unknown id
+        std::shared_ptr<SandboxMaster> sb;
+        if (!m_screenLocalMode && prev.isNotEmpty() && prev != sandbox.id && m_sandboxes.get(prev, sb) && sb) {
+            sb->send(SandboxMessage(SandboxMessage::HIDE_EDITOR, {}));
+        }
+    } else if (msg.type == SandboxMessage::HIDE_EDITOR) {
+        std::lock_guard<std::mutex> lock(m_sandboxHasScreenMtx);
+        if (m_sandboxHasScreen == sandbox.id) {
+            m_sandboxHasScreen.clear();
+        }
     } else if (msg.type == SandboxMessage::METRICS) {
         std::vector<TimeStatistic::Histogram> hists;
 
@@ -1628,6 +1678,13 @@ void Server::handleMessageFromSandbox(SandboxMaster& sandbox, const SandboxMessa
 
 void Server::handleDisconnectFromSandbox(SandboxMaster& sandbox) {
     traceScope();
+
+    {
+        std::lock_guard<std::mutex> lock(m_sandboxHasScreenMtx);
+        if (m_sandboxHasScreen == sandbox.id) {
+            m_sandboxHasScreen.clear();
+        }
+    }
 
     std::shared_ptr<SandboxMaster> deleter;
     if (m_sandboxes.getAndRemove(sandbox.id, deleter)) {
@@ -1661,11 +1718,19 @@ void Server::handleMessageFromMaster(const SandboxMessage& msg) {
     if (msg.type == SandboxMessage::CONFIG) {
         logln("config message from sandbox master: " << msg.data.dump());
         m_sandboxConfig.fromJson(msg.data);
+        m_sandboxPeerHost = msg.data.value("peerHost", std::string());
         m_sandboxReady = true;
     } else if (msg.type == SandboxMessage::HIDE_EDITOR) {
-        if (m_workers.size() > 0) {
+        std::shared_ptr<Worker> w;
+        {
+            std::lock_guard<std::mutex> lock(m_workersMtx);
+            if (m_workers.size() > 0) {
+                w = m_workers.getReference(0);
+            }
+        }
+        if (nullptr != w) {
             auto m = std::make_shared<Message<HidePlugin>>();
-            m_workers.getReference(0)->handleMessage(m, true);
+            w->handleMessage(m, true);
         }
     } else {
         logln("received unhandled message from master");

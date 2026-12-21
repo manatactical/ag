@@ -63,7 +63,7 @@ bool ProcessorChain::updateChannels(int channelsIn, int channelsOut, int channel
     } else if (channelsSC == 2) {
         layout.inputBuses.add(AudioChannelSet::stereo());
     } else if (channelsSC > 0) {
-        layout.inputBuses.add(AudioChannelSet::discreteChannels(channelsIn));
+        layout.inputBuses.add(AudioChannelSet::discreteChannels(channelsSC));
     }
     if (channelsOut == 1) {
         layout.outputBuses.add(AudioChannelSet::mono());
@@ -273,16 +273,19 @@ void ProcessorChain::addProcessor(std::shared_ptr<Processor> processor) {
 
 void ProcessorChain::delProcessor(int idx) {
     traceScope();
-    int i = 0;
-    std::lock_guard<std::mutex> lock(m_processorsMtx);
-    for (auto it = m_processors.begin(); it < m_processors.end(); it++) {
-        if (i++ == idx) {
-            (*it)->unload();
-            m_processors.erase(it);
-            break;
+    std::shared_ptr<Processor> removed;
+    {
+        std::lock_guard<std::mutex> lock(m_processorsMtx);
+        if (idx >= 0 && (size_t)idx < m_processors.size()) {
+            removed = std::move(m_processors[(size_t)idx]);
+            m_processors.erase(m_processors.begin() + idx);
         }
+        updateNoLock();
     }
-    updateNoLock();
+    // unloading can block (message thread, sandbox shutdown), so don't stall the audio thread with the lock held
+    if (removed) {
+        removed->unload();
+    }
 }
 
 void ProcessorChain::update() {
@@ -356,11 +359,15 @@ float ProcessorChain::getParameterValue(int idx, int channel, int paramIdx) {
 void ProcessorChain::clear() {
     traceScope();
     releaseResources();
-    std::lock_guard<std::mutex> lock(m_processorsMtx);
-    for (auto& proc : m_processors) {
+    std::vector<std::shared_ptr<Processor>> removed;
+    {
+        std::lock_guard<std::mutex> lock(m_processorsMtx);
+        removed.swap(m_processors);
+    }
+    // unloading can block, so don't hold the lock the audio thread needs
+    for (auto& proc : removed) {
         proc->unload();
     }
-    m_processors.clear();
 }
 
 String ProcessorChain::toString() {
@@ -402,7 +409,7 @@ void ProcessorChain::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& mi
             if (proc->processBlock(buffer, midiMessages, procLatency)) {
                 latency += procLatency;
             }
-            TimeTrace::finishGroup("chain_process: " + proc->getName());
+            TimeTrace::finishGroup(proc->getTraceName());
         }
     }
 
@@ -416,6 +423,9 @@ void ProcessorChain::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& mi
 template <typename T>
 void ProcessorChain::preProcessBlocks(Processor* proc) {
     traceScope();
+    if (getBlockSize() <= 0) {
+        return;
+    }
     MidiBuffer midi;
     int channels = jmax(getTotalNumInputChannels(), getTotalNumOutputChannels()) + m_extraChannels;
     AudioBuffer<T> buf(channels, getBlockSize());

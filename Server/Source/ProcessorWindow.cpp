@@ -149,11 +149,14 @@ void ProcessorWindow::startCapturing() {
                             if (rec->isRecording()) {
                                 rec->stop();
                             }
-                            rec->start(m_screenCaptureRect, m_callbackFFmpeg, [tid = m_tid](const String& err) {
-                                if (auto onErr = getApp()->getWorkerErrorCallback(tid)) {
-                                    onErr("Screen capturing failed: " + err);
-                                }
-                            });
+                            rec->start(
+                                m_screenCaptureRect, m_callbackFFmpeg,
+                                [tid = m_tid](const String& err) {
+                                    if (auto onErr = getApp()->getWorkerErrorCallback(tid)) {
+                                        onErr("Screen capturing failed: " + err);
+                                    }
+                                },
+                                this);
                         } else {
                             logln("error: no screen recorder");
                         }
@@ -170,7 +173,12 @@ void ProcessorWindow::startCapturing() {
                     logln("error: can't start screen capturing with empty rect ("
                           << (retry ? "retrying in 100ms" : "giving up") << ")");
                     if (retry) {
-                        Timer::callAfterDelay(100, safeLambda([this] { startCapturing(); }));
+                        // skip if the window got hidden in the meantime
+                        Timer::callAfterDelay(100, safeLambda([this] {
+                                                  if (m_isShowing) {
+                                                      startCapturing();
+                                                  }
+                                              }));
                     }
                 }
             }
@@ -184,7 +192,7 @@ void ProcessorWindow::stopCapturing() {
         stopTimer();
     } else {
         if (auto rec = ScreenRecorder::getInstance()) {
-            rec->stop();
+            rec->stopIfOwner(this);
         }
     }
 }
@@ -244,8 +252,10 @@ void ProcessorWindow::captureWindow() {
     }
     if (m_callbackNative) {
         m_screenCaptureRect = getScreenCaptureRect();
-        m_callbackNative(captureScreenNative(m_screenCaptureRect), m_screenCaptureRect.getWidth(),
-                         m_screenCaptureRect.getHeight());
+        // captureScreenNative returns null when the OS capture failed
+        if (auto img = captureScreenNative(m_screenCaptureRect)) {
+            m_callbackNative(img, m_screenCaptureRect.getWidth(), m_screenCaptureRect.getHeight());
+        }
     } else {
         traceln("no callback");
     }

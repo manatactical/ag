@@ -107,6 +107,9 @@ class ProcessorClient : public Thread, public LogTag {
 
     ChannelSet m_activeChannels;
     ChannelMapper m_channelMapper;
+    // reused per block to avoid audio-thread allocations
+    AudioBuffer<float> m_sendBufferF;
+    AudioBuffer<double> m_sendBufferD;
 
     static std::unordered_set<int> m_workerPorts;
     static std::mutex m_workerPortsMtx;

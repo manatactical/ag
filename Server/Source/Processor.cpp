@@ -391,6 +391,7 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
                     loadedCount++;
                     m_windows.resize(1);
                     m_name = client->getName();
+                    m_traceName = "chain_process: " + m_name;
                 }
             } else {
                 err = "failed to initialize sandbox";
@@ -444,6 +445,7 @@ bool Processor::load(const String& settings, const String& layout, uint64 monoCh
                 m_multiMonoBypassBuffersD[ch] = std::make_unique<AudioRingBuffer<double>>();
                 if (m_name.isEmpty()) {
                     m_name = p->getName();
+                    m_traceName = "chain_process: " + m_name;
                 }
             } else {
                 loadErr = true;
@@ -532,6 +534,7 @@ void Processor::unload() {
         m_channels = 1;
     }
     m_name.clear();
+    m_traceName.clear();
 }
 
 bool Processor::isLoaded() {
@@ -550,6 +553,18 @@ bool Processor::isLoaded() {
         }
         return true;
     }
+}
+
+static const String& getProcessTraceName(int ch, bool bypassed) {
+    static const auto names = [] {
+        std::array<std::array<String, 2>, Defaults::PLUGIN_CHANNELS_MAX> n;
+        for (int i = 0; i < Defaults::PLUGIN_CHANNELS_MAX; i++) {
+            n[(size_t)i][0] = "proc_process_" + String(i);
+            n[(size_t)i][1] = "proc_process_bp_" + String(i);
+        }
+        return n;
+    }();
+    return names[(size_t)jlimit(0, Defaults::PLUGIN_CHANNELS_MAX - 1, ch)][bypassed ? 1 : 0];
 }
 
 template <typename T>
@@ -577,7 +592,7 @@ bool Processor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMes
                 ScopedNoDenormals noDenormals;
                 p->processBlock(buffer, midiMessages);
             }
-            TimeTrace::addTracePoint("proc_process_" + String(ch));
+            TimeTrace::addTracePoint(getProcessTraceName(ch, false));
         } else {
             if (m_lastKnownLatency > 0) {
                 if (isPlugin && m_channels > 1) {
@@ -587,7 +602,7 @@ bool Processor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMes
                 } else {
                     processBlockBypassed(buffer);
                 }
-                TimeTrace::addTracePoint("proc_process_bp_" + String(ch));
+                TimeTrace::addTracePoint(getProcessTraceName(ch, true));
             }
         }
     };
@@ -602,6 +617,8 @@ bool Processor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& midiMes
     } else {
         for (int ch = 0; ch < m_channels; ch++) {
             if (auto p = getPlugin(ch)) {
+                // hold the callback lock so suspendProcessing()/releaseResources() can't run mid-block
+                const ScopedLock sl(p->getCallbackLock());
                 fn(p, ch, true);
             } else {
                 TimeTrace::addTracePoint("proc_no_plugin");

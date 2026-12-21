@@ -120,7 +120,7 @@ ScreenRecorder::~ScreenRecorder() {
 void ScreenRecorder::cleanupInput() {
     traceScope();
     if (nullptr != m_capturePacket) {
-        av_free(m_capturePacket);
+        av_packet_free(&m_capturePacket);
         m_capturePacket = nullptr;
     }
 
@@ -151,7 +151,7 @@ void ScreenRecorder::cleanupInput() {
 void ScreenRecorder::cleanupOutput() {
     traceScope();
     if (nullptr != m_outputPacket) {
-        av_free(m_outputPacket);
+        av_packet_free(&m_outputPacket);
         m_outputPacket = nullptr;
     }
 
@@ -175,7 +175,8 @@ void ScreenRecorder::cleanupOutput() {
     }
 }
 
-void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn) {
+void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn,
+                           const void* owner) {
     traceScope();
 
     if (!m_initialized) {
@@ -189,6 +190,7 @@ void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn
         std::lock_guard<std::mutex> lock(m_startStopMtx);
 
         m_captureRect = rect * m_scale;
+        m_owner = owner;
 
         if (nullptr != callbackFn) {
             m_captureCallback = callbackFn;
@@ -226,6 +228,13 @@ void ScreenRecorder::stop() {
     }
 
     m_threadRunning = false;
+}
+
+void ScreenRecorder::stopIfOwner(const void* owner) {
+    const void* expected = owner;
+    if (m_owner.compare_exchange_strong(expected, nullptr)) {
+        stop();
+    }
 }
 
 void ScreenRecorder::resume(Rectangle<int> rect) {
@@ -301,9 +310,12 @@ bool ScreenRecorder::prepareInput() {
     m_captureFmtCtx = avformat_alloc_context();
     ret = avformat_open_input(&m_captureFmtCtx, streamUrl.getCharPointer(), m_inputFmt, &opts);
     if (ret != 0) {
+        av_dict_free(&opts);
         logError("prepareInput: avformat_open_input failed: err = " + String(ret));
         return false;
     }
+
+    av_dict_free(&opts);  // entries not consumed by the demuxer are left in opts
 
     ret = avformat_find_stream_info(m_captureFmtCtx, nullptr);
     if (ret < 0) {
@@ -446,6 +458,7 @@ bool ScreenRecorder::prepareOutput() {
             break;
     }
     int ret = avcodec_open2(m_outputCodecCtx, m_outputCodec, &opts);
+    av_dict_free(&opts);
     if (ret < 0) {
         logError("prepareOutput: avcodec_open2 failed: err = " + String(ret));
         return false;
@@ -545,14 +558,20 @@ void ScreenRecorder::record() {
                         if (m_captureFrame->width != m_cropFrame->width ||
                             m_captureFrame->height != m_cropFrame->height) {
                             // crop the frame to the window dimension
-                            bool cropErr = false;
+                            // drop frames that don't contain the capture rect (e.g. window moved off screen)
+                            bool cropErr = m_captureRect.getX() < 0 || m_captureRect.getY() < 0 ||
+                                           m_captureRect.getRight() > m_captureFrame->width ||
+                                           m_captureRect.getBottom() > m_captureFrame->height;
+                            if (cropErr) {
+                                continue;
+                            }
                             for (int y = m_captureRect.getY(); y < m_captureRect.getBottom(); y++) {
                                 auto* src = m_captureFrame->data[0] + m_captureFrame->linesize[0] * y +
                                             m_captureRect.getX() * m_pxSize;
                                 auto* dst =
                                     m_cropFrame->data[0] + m_cropFrame->linesize[0] * (y - m_captureRect.getY());
                                 if (nullptr != src && nullptr != dst) {
-                                    memcpy(dst, src, (size_t)m_cropFrame->linesize[0]);
+                                    memcpy(dst, src, (size_t)(m_captureRect.getWidth() * m_pxSize));
                                 } else {
                                     cropErr = true;
                                     break;

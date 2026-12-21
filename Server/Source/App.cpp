@@ -316,6 +316,16 @@ void App::initialise(const String& commandLineParameters) {
     logln("initialise complete");
 }
 
+std::shared_ptr<Server> App::takeServerForShutdown() {
+    m_shuttingDown = true;
+    // let an in-flight restart finish (bounded), it installs no new server once m_shuttingDown is set
+    for (int i = 0; i < 500 && m_restarting; i++) {
+        Thread::sleep(10);
+    }
+    std::lock_guard<std::mutex> lock(m_serverMtx);
+    return std::move(m_server);
+}
+
 void App::prepareShutdown(uint32 exitCode) {
     traceScope();
 
@@ -329,15 +339,14 @@ void App::prepareShutdown(uint32 exitCode) {
 
             traceScope();
 
-            if (m_server != nullptr) {
+            if (auto srv = takeServerForShutdown()) {
                 runOnMsgThreadSync([this] {
                     hideEditor();
                     hidePluginList();
                     hideServerSettings();
                 });
-                m_server->shutdown();
-                m_server->waitForThreadToExit(-1);
-                m_server.reset();
+                srv->shutdown();
+                srv->waitForThreadToExit(-1);
             }
 
             quit();
@@ -359,14 +368,13 @@ void App::shutdown() {
         }
     }
 
-    if (m_server != nullptr) {
+    if (auto srv = takeServerForShutdown()) {
         hideEditor();
         hidePluginList();
         hideServerSettings();
 
-        m_server->shutdown();
-        m_server->waitForThreadToExit(-1);
-        m_server.reset();
+        srv->shutdown();
+        srv->waitForThreadToExit(-1);
     }
 
     m_splashHider.signalThreadShouldExit();
@@ -380,8 +388,19 @@ void App::shutdown() {
     setApplicationReturnValue((int)m_exitCode);
 }
 
-void App::restartServer(bool rescan) {
+void App::restartServer(bool rescan, bool wipeCache) {
     traceScope();
+
+    if (m_shuttingDown) {
+        logln("shutting down, restart refused");
+        return;
+    }
+
+    bool expected = false;
+    if (!m_restarting.compare_exchange_strong(expected, true)) {
+        logln("restart already in progress");
+        return;
+    }
 
     logln("restarting server...");
 
@@ -392,16 +411,32 @@ void App::restartServer(bool rescan) {
     showSplashWindow();
     setSplashInfo("Restarting server...");
 
-    std::thread([this, rescan] {
+    std::thread([this, rescan, wipeCache] {
         traceScope();
 
         logln("running restart thread");
 
         // leave message thread context
-        int id = m_server->getId();
-        m_server->shutdown();
-        m_server->waitForThreadToExit(-1);
-        m_server.reset();
+        int id = 0;
+        if (auto srv = getServer()) {
+            id = srv->getId();
+            srv->shutdown();
+            srv->waitForThreadToExit(-1);
+            // wipe only after the server thread is gone, nobody iterates the list anymore
+            if (wipeCache) {
+                srv->saveKnownPluginList(true);
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_serverMtx);
+                m_server.reset();
+            }
+            // the old server is destroyed here when srv goes out of scope, outside the lock
+        }
+        if (m_shuttingDown) {
+            logln("shutting down, not starting a new server");
+            m_restarting = false;
+            return;
+        }
         json opts;
         opts["ID"] = id;
         if (rescan) {
@@ -409,13 +444,25 @@ void App::restartServer(bool rescan) {
         } else {
             opts["NoScanForPlugins"] = true;
         }
-        m_server = std::make_unique<Server>(opts);
-        m_server->initialize();
-        m_server->startThread();
+        auto srv = std::make_shared<Server>(opts);
+        {
+            std::lock_guard<std::mutex> lock(m_serverMtx);
+            m_server = srv;
+        }
+        srv->initialize();
+        srv->startThread();
+        m_restarting = false;
     }).detach();
 }
 
-const KnownPluginList& App::getPluginList() { return m_server->getPluginList(); }
+const KnownPluginList& App::getPluginList() {
+    // empty list while the server is being restarted
+    static const KnownPluginList empty;
+    if (auto srv = getServer()) {
+        return srv->getPluginList();
+    }
+    return empty;
+}
 
 template <typename T>
 void App::showEditorInternal(Thread::ThreadID tid, std::shared_ptr<Processor> proc, T func,
@@ -701,8 +748,12 @@ PopupMenu App::getMenuForIndex(int topLevelMenuIndex, const String& menuName) {
 #endif
         menu.addItem("Plugins", enabled, false, [this] {
             if (nullptr == m_pluginListWindow) {
+                auto srv = getServer();
+                if (srv == nullptr) {
+                    return;
+                }
                 m_pluginListWindow = std::make_unique<PluginListWindow>(
-                    this, m_server->getPluginList(), Defaults::getConfigFileName(Defaults::ConfigDeadMan));
+                    this, srv->getPluginList(), Defaults::getConfigFileName(Defaults::ConfigDeadMan));
                 updateDockIcon();
             } else {
                 windowToFront(m_pluginListWindow.get());
@@ -720,8 +771,7 @@ PopupMenu App::getMenuForIndex(int topLevelMenuIndex, const String& menuName) {
         menu.addSeparator();
         menu.addItem("Rescan", enabled, false, [this] { restartServer(true); });
         menu.addItem("Wipe Cache & Rescan", enabled, false, [this] {
-            m_server->saveKnownPluginList(true);
-            restartServer(true);
+            restartServer(true, true);
         });
     }
 #ifdef JUCE_LINUX
@@ -774,6 +824,8 @@ void App::showSplashWindow(std::function<void(bool)> onClick) {
 // called from the server thread
 void App::hideSplashWindow(int wait) {
     traceScope();
+    // m_splashWindow belongs to the message thread
+    runOnMsgThreadAsync([this, wait] {
     auto ptrcpy = m_splashWindow;
     m_splashWindow.reset();
     m_splashHider.fn = [this, ptrcpy, wait] {
@@ -794,6 +846,7 @@ void App::hideSplashWindow(int wait) {
         });
     };
     m_splashHider.startThread();
+    });
 }
 
 void App::setSplashInfo(const String& txt) {
