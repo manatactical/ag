@@ -112,7 +112,8 @@ class ConsoleApp : public JUCEApplicationBase {
 
     const String getApplicationName() override { return "sdna_test_runner"; }
     const String getApplicationVersion() override { return ""; }
-    bool moreThanOneInstanceAllowed() override { return false; }
+    // a second instance would quit with exit code 0 without running any test
+    bool moreThanOneInstanceAllowed() override { return true; }
     void anotherInstanceStarted(const String&) override {}
 
     void suspended() override {}
