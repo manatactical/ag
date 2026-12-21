@@ -1397,6 +1397,7 @@ bool PluginProcessor::enableParamAutomation(int idx, int channel, int paramIdx, 
             pparam->m_idx = idx;
             pparam->m_channel = channel;
             pparam->m_paramIdx = paramIdx;
+            pparam->m_value = param.currentValue;
             param.automationSlot = slot;
             updateHost = true;
         }
@@ -1493,6 +1494,8 @@ void PluginProcessor::updateParameterValue(int idx, int channel, int paramIdx, f
         } else {
             if (changed) {
                 logln("parameter update ignored: unassigned parameter");
+                // no host parameter changed, so tell the host the session is dirty (#1313)
+                updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
             }
         }
 
@@ -1720,14 +1723,13 @@ void PluginProcessor::setCPULoad(float load) {
 
 float PluginProcessor::Parameter::getValue() const {
     traceScope();
-    if (m_idx > -1 && m_paramIdx > -1) {
-        return m_proc.getClient().getParameterValue(m_idx, m_channel, m_paramIdx);
-    }
-    return 0;
+    // cached: hosts call this on the audio thread, a server round trip there causes dropouts (#1148)
+    return m_value;
 }
 
 void PluginProcessor::Parameter::setValue(float newValue) {
     traceScope();
+    m_value = newValue;
     if (m_idx > -1 && m_idx < m_proc.getNumOfLoadedPlugins() && m_paramIdx > -1) {
         runOnMsgThreadAsync([this, newValue] {
             traceScope();
@@ -1797,7 +1799,7 @@ void PluginProcessor::TrayConnection::sendStatus() {
     j["channelsIn"] = m_processor->getMainBusNumInputChannels();
     j["channelsOut"] = m_processor->getTotalNumOutputChannels();
     j["channelsSC"] = m_processor->getBusCount(true) > 0 ? m_processor->getChannelCountOfBus(true, 1) : 0;
-#ifdef JucePlugin_IsSynth
+#if JucePlugin_IsSynth
     j["instrument"] = true;
 #else
     j["instrument"] = false;
@@ -1886,15 +1888,23 @@ void PluginProcessor::TrayConnection::run() {
 #endif
                 if (File(path).existsAsFile()) {
                     logln("tray connection failed, trying to run tray app: " << path);
+#if JUCE_WINDOWS
+                    // ShellExecute: ChildProcess inherits the DAW's handles, so the long-lived tray app
+                    // would keep files the DAW has open (e.g. the project file) locked
+                    bool started = File(path).startAsProcess();
+#else
                     ChildProcess proc;
-                    if (!proc.start(path, 0)) {
+                    bool started = proc.start(path, 0);
+#endif
+                    if (!started) {
                         logln("failed to start tray app");
                     }
                 } else {
                     logln("no tray app available");
                     static std::once_flag once;
                     std::call_once(once, [] {
-                        runOnMsgThreadSync([] {
+                        // async: a sync wait here deadlocks with ~TrayConnection's stopThread on the message thread
+                        MessageManager::callAsync([] {
                             AlertWindow::showMessageBoxAsync(
                                 AlertWindow::WarningIcon, "Error",
                                 "AudioGridder tray application not found! Please reinstall AudioGridder!", "OK");

@@ -16,8 +16,9 @@ std::shared_ptr<juce::Image> captureScreenNative(juce::Rectangle<int> rect) {
     HDC hDC = GetDC(0);
     float dpi = (GetDeviceCaps(hDC, LOGPIXELSX) + GetDeviceCaps(hDC, LOGPIXELSY)) / 2.0f;
     float scaleFactor = dpi / 96;
-    int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + rect.getX();
-    int y = GetSystemMetrics(SM_YVIRTUALSCREEN) + rect.getY();
+    // rect is in logical units, BitBlt wants physical pixels: scale the origin like the size (#1195)
+    int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + (int)roundl(rect.getX() * scaleFactor);
+    int y = GetSystemMetrics(SM_YVIRTUALSCREEN) + (int)roundl(rect.getY() * scaleFactor);
     int w = (int)roundl(rect.getWidth() * scaleFactor);
     int h = (int)roundl(rect.getHeight() * scaleFactor);
     HDC cDC = CreateCompatibleDC(hDC);

@@ -121,7 +121,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
 
     Client& getClient() { return *m_client; }
     std::vector<ServerPlugin> getPlugins(const String& type) const;
-    const std::vector<ServerPlugin>& getPlugins() const { return m_client->getPlugins(); }
+    std::vector<ServerPlugin> getPlugins() const { return m_client->getPlugins(); }
     std::set<String> getPluginTypes() const;
 
     struct LoadedPlugin {
@@ -432,6 +432,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
         int m_channel = 0;
         int m_paramIdx = 0;
         int m_slotId = 0;
+        std::atomic<float> m_value{0.0f};
 
         const LoadedPlugin& getPlugin() const { return m_proc.getLoadedPluginNoLock(m_idx); }
         LoadedPlugin& getPlugin() { return m_proc.getLoadedPluginNoLock(m_idx); }
@@ -442,6 +443,7 @@ class PluginProcessor : public AudioProcessor, public AudioProcessorParameter::L
             m_idx = -1;
             m_channel = 0;
             m_paramIdx = 0;
+            m_value = 0.0f;
         }
 
         ENABLE_ASYNC_FUNCTORS();

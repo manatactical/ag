@@ -1548,8 +1548,12 @@ void PluginEditor::getPresetsMenu(PopupMenu& menu, const File& dir) {
             getPresetsMenu(subm, file);
             menu.addSubMenu(file.getFileName(), subm);
         } else if (file.getFileExtension() == ".preset") {
-            auto j = configParseFile(file.getFullPathName());
-            auto mode = jsonGetValue(j, "Mode", String());
+            auto& cached = m_presetModeCache[file.getFullPathName()];
+            auto mtime = file.getLastModificationTime();
+            if (cached.first != mtime) {
+                cached = {mtime, jsonGetValue(configParseFile(file.getFullPathName()), "Mode", String())};
+            }
+            auto& mode = cached.second;
             if (mode.isNotEmpty() && mode != m_processor.getMode()) {
                 continue;
             }

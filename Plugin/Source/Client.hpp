@@ -186,7 +186,10 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     template <typename T>
     std::shared_ptr<AudioStreamer<T>> getStreamer();
 
-    const auto& getPlugins() const { return m_plugins; }
+    std::vector<ServerPlugin> getPlugins() const {  // copy: the client thread replaces the list (#1170)
+        std::lock_guard<std::mutex> lock(m_pluginsMtx);
+        return m_plugins;
+    }
     Image getPluginScreen();  // create copy
     void setPluginScreen(std::shared_ptr<Image> img, int w, int h);
 
@@ -372,6 +375,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     std::unique_ptr<StreamingSocket> m_cmdIn;
     std::unique_ptr<StreamingSocket> m_screenSocket;
     std::vector<ServerPlugin> m_plugins;
+    mutable std::mutex m_pluginsMtx;
 
     MessageFactory m_msgFactory;
 

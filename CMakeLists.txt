@@ -235,8 +235,9 @@ macro(ag_strip target_name target_dir)
         ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/debug/${target_dir}
       COMMAND
         ${CMAKE_COMMAND} -E copy $<TARGET_FILE:${target_name}> ${CMAKE_BINARY_DIR}/debug/${target_dir}
+      # MSVC writes no .pdb for Release/MinSizeRel (no /DEBUG), so skip the copy there
       COMMAND
-        ${CMAKE_COMMAND} -E copy $<TARGET_PDB_FILE:${target_name}> ${CMAKE_BINARY_DIR}/debug/${target_dir}
+        ${CMAKE_COMMAND} -E $<IF:$<CONFIG:Release,MinSizeRel>,true,copy> $<TARGET_PDB_FILE:${target_name}> ${CMAKE_BINARY_DIR}/debug/${target_dir}
       )
   endif()
 endmacro()

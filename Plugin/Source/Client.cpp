@@ -473,7 +473,11 @@ void Client::init() {
 
         m_ready = true;
         m_error = false;
-        m_needsReconnect = false;
+        {
+            // setServer() may have switched servers while we were connecting (e.g. on session restore)
+            std::lock_guard<std::mutex> lock(m_srvMtx);
+            m_needsReconnect = m_srvInfo.getHostAndID() != srvInfo.getHostAndID();
+        }
     } else {
         logln("connection to server failed");
     }
@@ -514,7 +518,10 @@ void Client::close() {
     }
     m_ready = false;
     LockByID lock(*this, CLOSE);
-    m_plugins.clear();
+    {
+        std::lock_guard<std::mutex> pluginsLock(m_pluginsMtx);
+        m_plugins.clear();
+    }
     if (nullptr != m_screenSocket && m_screenSocket->isConnected()) {
         m_screenSocket->close();
     }
@@ -1202,18 +1209,20 @@ void Client::updatePluginList(bool sendRequest) {
     if (sendRequest) {
         msg.send(m_cmdOut.get());
     }
-    m_plugins.clear();
+    std::vector<ServerPlugin> plugins;
     MessageHelper::Error err;
     if (!msg.read(m_cmdOut.get(), &err, LOAD_PLUGIN_TIMEOUT)) {
         logln("failed reading plugin list: " << err.toString());
-        return;
-    }
-    auto jlist = PLD(msg).getJson();
-    if (jsonHasValue(jlist, "plugins")) {
-        for (auto jplug : jlist["plugins"]) {
-            m_plugins.push_back(ServerPlugin::fromJson(jplug));
+    } else {
+        auto jlist = PLD(msg).getJson();
+        if (jsonHasValue(jlist, "plugins")) {
+            for (auto jplug : jlist["plugins"]) {
+                plugins.push_back(ServerPlugin::fromJson(jplug));
+            }
         }
     }
+    std::lock_guard<std::mutex> pluginsLock(m_pluginsMtx);
+    m_plugins = std::move(plugins);
 }
 
 void Client::updateCPULoad() {

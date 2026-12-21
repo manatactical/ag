@@ -177,8 +177,8 @@ bool ProcessorChain::setProcessorBusesLayout(Processor* proc, const String& targ
 
         if (!found || !proc->setBusesLayout(targetLayout)) {
             logln("failed to set target layout, falling back to the current processors layout");
-            setTargetLayout(proc->getBusesLayout(), getLayoutNumChannels(targetLayout, true),
-                            getLayoutNumChannels(targetLayout, false));
+            auto current = proc->getBusesLayout();
+            setTargetLayout(current, getLayoutNumChannels(current, true), getLayoutNumChannels(current, false));
         }
     }
 

@@ -84,6 +84,9 @@ class PluginEditor : public AudioProcessorEditor,
     int getPluginIndex(const String& name);
 
     void getPresetsMenu(PopupMenu& menu, const File& dir);
+    // preset path -> (mtime, mode), shared by all editors (message thread only): presets embed full plugin
+    // states, parsing them all on every menu open is slow
+    static inline std::map<String, std::pair<Time, String>> m_presetModeCache;
 
     void initToolsButtons();
     void enableToolsButton(TextButton* b);

@@ -571,7 +571,7 @@ void Worker::handleMessage(std::shared_ptr<Message<GetParameterValue>> msg) {
     Message<ParameterValue> ret(this);
     DATA(ret)->idx = pDATA(msg)->idx;
     DATA(ret)->paramIdx = pDATA(msg)->paramIdx;
-    DATA(ret)->value = m_audio->getParameterValue(pDATA(msg)->channel, pDATA(msg)->idx, pDATA(msg)->paramIdx);
+    DATA(ret)->value = m_audio->getParameterValue(pDATA(msg)->idx, pDATA(msg)->channel, pDATA(msg)->paramIdx);
     ret.send(m_cmdIn.get());
 }
 
