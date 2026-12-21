@@ -1592,15 +1592,33 @@ void PluginEditor::editPlugin(int idx, int channel) {
             [this, idx, p_processor](std::shared_ptr<Image> img, int width, int height) {
                 traceScope();
                 if (nullptr != img) {
-                    runOnMsgThreadAsync([this, p_processor, img, width, height] {
+                    {
+                        std::lock_guard<std::mutex> lock(m_frameMtx);
+                        m_frame = img;
+                        m_frameWidth = width;
+                        m_frameHeight = height;
+                        // one pending update only: a busy message thread just picks up the latest frame
+                        if (std::exchange(m_framePending, true)) {
+                            return;
+                        }
+                    }
+                    runOnMsgThreadAsync([this, p_processor] {
                         traceScope();
+                        std::shared_ptr<Image> frame;
+                        int w, h;
+                        {
+                            std::lock_guard<std::mutex> lock(m_frameMtx);
+                            frame = std::move(m_frame);
+                            w = m_frameWidth;
+                            h = m_frameHeight;
+                            m_framePending = false;
+                        }
                         auto p = dynamic_cast<PluginEditor*>(p_processor->getActiveEditor());
                         if (this == p && m_wantsScreenUpdates) {  // make sure the editor hasn't been closed
                             // relayout only when the screen size changed (or on the first frame)
-                            bool relayout = m_pluginScreenEmpty || m_pluginScreen.getWidth() != width ||
-                                            m_pluginScreen.getHeight() != height;
-                            // copy is required: the decoder mutates its image in place on the next frame
-                            setPluginScreen(img->createCopy(), width, height);
+                            bool relayout = m_pluginScreenEmpty || m_pluginScreen.getWidth() != w ||
+                                            m_pluginScreen.getHeight() != h;
+                            setPluginScreen(*frame, w, h);
                             if (relayout) {
                                 resized();
                             }

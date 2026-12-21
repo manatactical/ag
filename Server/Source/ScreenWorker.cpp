@@ -249,9 +249,8 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
                     if (m_updated) {
                         logln("warning: the previous image has not been sent");
                     }
-                    if (m_imageBuf.size() < (size_t)size) {
-                        m_imageBuf.resize((size_t)size);
-                    }
+                    // the buffer size is what gets sent
+                    m_imageBuf.resize((size_t)size);
                     memcpy(m_imageBuf.data(), data, (size_t)size);
                     m_width = w;
                     m_height = h;

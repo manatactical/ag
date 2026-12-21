@@ -91,7 +91,9 @@ if(AG_DEPS_ROOT)
   endif()
 else()
   find_package(FFMPEG REQUIRED)
-  # libwebp is only used through FFmpeg, whose vcpkg find wrapper already pulls it in
+  # the plugin decodes with libwebp alone, the server uses it through FFmpeg
+  find_package(WebP CONFIG REQUIRED)
+  set(WEBP_LIBRARIES WebP::webp)
   if(AG_WITH_TRACEREADER)
     find_package(Boost REQUIRED COMPONENTS program_options)
   else()

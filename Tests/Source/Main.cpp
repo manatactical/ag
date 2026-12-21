@@ -23,6 +23,7 @@
 #include "Plugin/AudioMessageTest.hpp"
 #include "Plugin/AudioMidiBufferTest.hpp"
 #include "Plugin/KeyAndMouseTest.hpp"
+#include "Plugin/ImageReaderTest.hpp"
 #endif
 
 namespace e47 {

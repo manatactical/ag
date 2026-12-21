@@ -50,7 +50,6 @@ macro(ag_add_testrunner type)
   endif()
 
   set(LINK_LIBRARIES
-    ${FFMPEG_LIBRARIES}
     ${WEBP_LIBRARIES}
     juce::juce_core
     juce::juce_gui_basics
@@ -63,6 +62,11 @@ macro(ag_add_testrunner type)
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
     juce::juce_recommended_lto_flags)
+
+  # only the server encodes and captures with FFmpeg
+  if("${type}" STREQUAL "server")
+    list(INSERT LINK_LIBRARIES 0 ${FFMPEG_LIBRARIES})
+  endif()
 
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     list(APPEND LINK_LIBRARIES "-framework AVFoundation -framework CoreMedia")

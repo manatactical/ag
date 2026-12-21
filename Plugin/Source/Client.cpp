@@ -902,12 +902,14 @@ void Client::ScreenReceiver::run() {
     do {
         if (msg.read(m_socket, &err, 200)) {
             if (PLD(msg).hdr->size > 0) {
-                int width = (int)(PLD(msg).hdr->width / PLD(msg).hdr->scale);
-                int height = (int)(PLD(msg).hdr->height / PLD(msg).hdr->scale);
-                auto img = m_imgReader.read(DATA(msg), PLD(msg).hdr->size, PLD(msg).hdr->width, PLD(msg).hdr->height,
-                                            PLD(msg).hdr->widthPadded, PLD(msg).hdr->heightPadded, PLD(msg).hdr->scale);
-                if (nullptr != img) {
-                    m_client->setPluginScreen(img, width, height);
+                auto& hdr = *PLD(msg).hdr;
+                auto validDim = [](int d) { return d > 0 && d <= ImageReader::MAX_DIMENSION; };
+                if (hdr.scale >= 1.0 && validDim(hdr.width) && validDim(hdr.height)) {
+                    if (auto img = m_imgReader.read(DATA(msg), hdr.size)) {
+                        m_client->setPluginScreen(img, (int)(hdr.width / hdr.scale), (int)(hdr.height / hdr.scale));
+                    }
+                } else {
+                    logln("ignoring screen frame with invalid header: " << hdr.width << "x" << hdr.height);
                 }
             } else {
                 m_client->setPluginScreen(nullptr, 0, 0);
