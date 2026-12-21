@@ -440,20 +440,29 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
     runOnMsgThreadAsync([this, ev] {
         traceScope();
         if (m_activeEditorIdx > -1) {
-            auto point = getApp()->localPointToGlobal(getThreadId(), Point<float>(ev.x, ev.y));
+            Point<float> local(ev.x, ev.y);
+#ifdef JUCE_WINDOWS
+            // FFmpeg capture sends physical pixels, window coordinates are logical (native capture rescales the image)
+            if (auto srv = getApp()->getServer(); nullptr != srv && srv->getScreenCapturingFFmpeg()) {
+                if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+                    local /= (float)disp->scale;
+                }
+            }
+#endif
+            auto point = getApp()->localPointToGlobal(getThreadId(), local);
+            uint64_t flags = 0;
+            if (ev.isShiftDown) {
+                setShiftKey(flags);
+            }
+            if (ev.isCtrlDown) {
+                setControlKey(flags);
+            }
+            if (ev.isAltDown) {
+                setAltKey(flags);
+            }
             if (ev.type == MouseEvType::WHEEL) {
-                mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth);
+                mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
             } else {
-                uint64_t flags = 0;
-                if (ev.isShiftDown) {
-                    setShiftKey(flags);
-                }
-                if (ev.isCtrlDown) {
-                    setControlKey(flags);
-                }
-                if (ev.isAltDown) {
-                    setAltKey(flags);
-                }
                 mouseEvent(ev.type, point.x, point.y, flags);
             }
         }
@@ -469,27 +478,10 @@ void Worker::handleMessage(std::shared_ptr<Message<Key>> msg) {
             auto num = pPLD(msg).getKeyCount();
             uint16_t key = 0;
             uint64_t flags = 0;
-            for (int i = 0; i < num; i++) {
-                if (isShiftKey(codes[i])) {
-                    setShiftKey(flags);
-                } else if (isControlKey(codes[i])) {
-                    setControlKey(flags);
-                } else if (isAltKey(codes[i])) {
-                    setAltKey(flags);
-                } else if (isCopyKey(codes[i])) {
-                    setCopyKeys(key, flags);
-                } else if (isPasteKey(codes[i])) {
-                    setPasteKeys(key, flags);
-                } else if (isCutKey(codes[i])) {
-                    setCutKeys(key, flags);
-                } else if (isSelectAllKey(codes[i])) {
-                    setSelectAllKeys(key, flags);
-                } else {
-                    key = codes[i];
-                }
+            if (decodeKeys(codes, num, key, flags)) {
+                keyEventDown(key, flags);
+                keyEventUp(key, flags);
             }
-            keyEventDown(key, flags);
-            keyEventUp(key, flags);
         }
     });
 }
