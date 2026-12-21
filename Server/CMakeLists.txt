@@ -80,6 +80,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(AudioGridderServer PRIVATE JUCE_LINUX=1)
 endif()
 
+if(WIN32)
+  # avrt: MMCSS in AudioWorker, dxgi: screen capture
+  target_link_libraries(AudioGridderServer PRIVATE avrt dxgi)
+endif()
+
 ag_strip(AudioGridderServer Server)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

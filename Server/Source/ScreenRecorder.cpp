@@ -9,7 +9,43 @@
 #include "Screen.h"
 #include "Metrics.hpp"
 
+#ifdef JUCE_WINDOWS
+#include <dxgi.h>
+#include <wrl/client.h>
+#endif
+
 namespace e47 {
+
+#ifdef JUCE_WINDOWS
+// Returns the index of the output that fully contains rect and fills rel with the rect relative to that output.
+// shortcut: only outputs of the default adapter, upgrade if multi-GPU hosts need ddagrab on other adapters
+static int findDdagrabOutput(const juce::Rectangle<int>& rect, juce::Rectangle<int>& rel) {
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)factory.GetAddressOf()))) {
+        return -1;
+    }
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+    if (FAILED(factory->EnumAdapters1(0, adapter.GetAddressOf()))) {
+        return -1;
+    }
+    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+    for (UINT i = 0; SUCCEEDED(adapter->EnumOutputs(i, output.ReleaseAndGetAddressOf())); i++) {
+        DXGI_OUTPUT_DESC desc;
+        if (FAILED(output->GetDesc(&desc))) {
+            continue;
+        }
+        auto& dc = desc.DesktopCoordinates;
+        juce::Rectangle<int> r(dc.left, dc.top, dc.right - dc.left, dc.bottom - dc.top);
+        if (r.contains(rect)) {
+            rel = rect.translated(-r.getX(), -r.getY());
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static bool s_ddagrabUnavailable = false;
+#endif
 
 String ScreenRecorder::m_inputFmtName;
 String ScreenRecorder::m_inputStreamUrl;
@@ -273,7 +309,30 @@ void ScreenRecorder::resume(Rectangle<int> rect) {
 
 bool ScreenRecorder::prepareInput() {
     traceScope();
+#ifdef JUCE_WINDOWS
+    if (!s_ddagrabUnavailable) {
+        m_silentErrors = true;
+        bool ok = openInput(true);
+        m_silentErrors = false;
+        if (ok) {
+            return true;
+        }
+        cleanupInput();
+        logln("ddagrab capture failed, falling back to gdigrab");
+    }
+#endif
+    return openInput(false);
+}
+
+bool ScreenRecorder::openInput(bool useDdagrab) {
+    traceScope();
     AVDictionary* opts = nullptr;
+    const AVInputFormat* inputFmt = m_inputFmt;
+    String inputFmtName = m_inputFmtName;
+    String streamUrl = m_inputStreamUrl;
+#ifndef JUCE_WINDOWS
+    (void)useDdagrab;
+#endif
 
     // check if the plugin window is fully visible
     if (m_captureRect.getX() < 0 || m_captureRect.getY() < 0) {
@@ -286,31 +345,58 @@ bool ScreenRecorder::prepareInput() {
     // av_dict_set(&opts, "capture_cursor", "0", 0); // the default is 0 anyways, so we don't need to call this.
     av_dict_set(&opts, "pixel_format", "yuyv422", 0);
 #else
-    av_dict_set(&opts, "draw_mouse", "0", 0);
-    av_dict_set(&opts, "framerate", "30", 0);
-    String vidSize;
-    vidSize << m_captureRect.getWidth() << "x" << m_captureRect.getHeight();
-    av_dict_set(&opts, "video_size", vidSize.getCharPointer(), 0);
-    av_dict_set(&opts, "offset_x", String(m_captureRect.getX()).getCharPointer(), 0);
-    av_dict_set(&opts, "offset_y", String(m_captureRect.getY()).getCharPointer(), 0);
+    if (useDdagrab) {
+        juce::Rectangle<int> rel;
+        int idx = findDdagrabOutput(m_captureRect, rel);
+        if (idx < 0) {
+            logln("ddagrab not usable: no output of the default adapter contains the capture rect");
+            return false;
+        }
+        inputFmtName = "lavfi";
+        inputFmt = av_find_input_format("lavfi");
+        if (nullptr == inputFmt) {
+            logln("ddagrab not usable: lavfi input format not found");
+            s_ddagrabUnavailable = true;
+            return false;
+        }
+        // hwdownload moves the GPU frame to system memory, the existing decode/scale/encode path takes it from there
+        streamUrl = "ddagrab=output_idx=" + String(idx) + ":framerate=30:draw_mouse=0:video_size=" +
+                    String(rel.getWidth()) + "x" + String(rel.getHeight()) + ":offset_x=" + String(rel.getX()) +
+                    ":offset_y=" + String(rel.getY()) + ",hwdownload,format=bgra";
+        logln("using ddagrab capture");
+    } else {
+        logln("using gdigrab capture");
+        av_dict_set(&opts, "draw_mouse", "0", 0);
+        av_dict_set(&opts, "framerate", "30", 0);
+        String vidSize;
+        vidSize << m_captureRect.getWidth() << "x" << m_captureRect.getHeight();
+        av_dict_set(&opts, "video_size", vidSize.getCharPointer(), 0);
+        av_dict_set(&opts, "offset_x", String(m_captureRect.getX()).getCharPointer(), 0);
+        av_dict_set(&opts, "offset_y", String(m_captureRect.getY()).getCharPointer(), 0);
 
-    logln("setting input options:");
-    logln("  video_size=" << vidSize);
-    logln("  offset_x=" << m_captureRect.getX());
-    logln("  offset_y=" << m_captureRect.getY());
+        logln("setting input options:");
+        logln("  video_size=" << vidSize);
+        logln("  offset_x=" << m_captureRect.getX());
+        logln("  offset_y=" << m_captureRect.getY());
+    }
 #endif
 
     int ret;
-    String streamUrl = m_inputStreamUrl;
 #ifdef JUCE_LINUX
     streamUrl = streamUrl << "+" << m_captureRect.getX() << "," << m_captureRect.getY();
 #endif
-    logln("opening input format " << m_inputFmtName << ": " << streamUrl);
+    logln("opening input format " << inputFmtName << ": " << streamUrl);
 
     m_captureFmtCtx = avformat_alloc_context();
-    ret = avformat_open_input(&m_captureFmtCtx, streamUrl.getCharPointer(), m_inputFmt, &opts);
+    ret = avformat_open_input(&m_captureFmtCtx, streamUrl.getCharPointer(), inputFmt, &opts);
     if (ret != 0) {
         av_dict_free(&opts);
+#ifdef JUCE_WINDOWS
+        if (useDdagrab && ret == AVERROR_FILTER_NOT_FOUND) {
+            logln("ddagrab filter not compiled into FFmpeg");
+            s_ddagrabUnavailable = true;
+        }
+#endif
         logError("prepareInput: avformat_open_input failed: err = " + String(ret));
         return false;
     }

@@ -14,6 +14,11 @@
 #include "Metrics.hpp"
 #include "Processor.hpp"
 
+#ifdef JUCE_WINDOWS
+#include <windows.h>
+#include <avrt.h>
+#endif
+
 namespace e47 {
 
 std::unordered_map<String, AudioWorker::RecentsListType> AudioWorker::m_recents;
@@ -64,6 +69,15 @@ bool AudioWorker::waitForData() {
 void AudioWorker::run() {
     traceScope();
     logln("audio processor started");
+
+#ifdef JUCE_WINDOWS
+    // JUCE only sets thread priority; MMCSS "Pro Audio" gives the audio thread guaranteed scheduling slices
+    DWORD mmcssTask = 0;
+    HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTask);
+    if (nullptr == mmcss) {
+        logln("failed to set MMCSS Pro Audio characteristics: error " << (int)GetLastError());
+    }
+#endif
 
     AudioBuffer<float> bufferF;
     AudioBuffer<double> bufferD;
@@ -161,6 +175,12 @@ void AudioWorker::run() {
     if (m_error.isNotEmpty()) {
         logln("audio processor error: " << m_error);
     }
+
+#ifdef JUCE_WINDOWS
+    if (nullptr != mmcss) {
+        AvRevertMmThreadCharacteristics(mmcss);
+    }
+#endif
 
     logln("audio processor terminated");
 }

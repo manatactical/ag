@@ -101,8 +101,10 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
 
     CaptureCallback m_captureCallback;
     ErrorCallback m_errorCallback;
+    bool m_silentErrors = false;  // a failed ddagrab attempt falls back to gdigrab, so the client must not see it
 
     bool prepareInput();
+    bool openInput(bool useDdagrab);
     bool prepareOutput();
 
     void cleanupInput();
@@ -111,7 +113,7 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     void record();
 
     inline void logError(const String& err) {
-        if (nullptr != m_errorCallback) {
+        if (nullptr != m_errorCallback && !m_silentErrors) {
             m_errorCallback(err);
         }
         logln(err);
