@@ -254,29 +254,29 @@ macro(ag_bundle_add_crashpad target_name)
         ${CMAKE_COMMAND} -E copy ${CMAKE_BINARY_DIR}/bin/crashpad_handler $<TARGET_BUNDLE_DIR:${target_name}>/Contents/MacOS
       )
   else()
-    add_custom_target(${target_name}_CRASHPAD ALL DEPENDS ${target_name}
+    add_custom_target(${target_name}_CRASHPAD ALL DEPENDS ${target_name}_STRIP
       COMMAND
         ${CMAKE_COMMAND} -E echo "Sentry disabled, not adding crashpad to $<TARGET_BUNDLE_DIR:${target_name}>"
       )
   endif()
 endmacro()
 
+# strip invalidates the signature made by the linker, so without a certificate the bundle still needs an ad-hoc one
+if(AG_ENABLE_CODE_SIGNING)
+  set(AG_CODE_SIGN_IDENTITY AudioGridder)
+else()
+  set(AG_CODE_SIGN_IDENTITY -)
+endif()
+
 macro(ag_bundle_sign target_name)
-  if(AG_ENABLE_CODE_SIGNING)
-    add_custom_target(${target_name}_SIGN ALL DEPENDS ${target_name}_CRASHPAD
-      COMMAND
-        ${CMAKE_COMMAND} -E echo "Signing bundle $<TARGET_BUNDLE_DIR:${target_name}>"
-      COMMAND
-        ${CMAKE_COMMAND} -E remove_directory $<TARGET_BUNDLE_DIR:${target_name}>/Contents/_CodeSignature
-      COMMAND
-        /usr/bin/codesign --force --sign AudioGridder --timestamp=none $<TARGET_BUNDLE_DIR:${target_name}>
-      )
-  else()
-    add_custom_target(${target_name}_SIGN ALL DEPENDS ${target_name}_CRASHPAD
-      COMMAND
-        ${CMAKE_COMMAND} -E echo "Code signing disabled. Not signing bundle $<TARGET_BUNDLE_DIR:${target_name}>"
-      )
-  endif()
+  add_custom_target(${target_name}_SIGN ALL DEPENDS ${target_name}_CRASHPAD
+    COMMAND
+      ${CMAKE_COMMAND} -E echo "Signing bundle $<TARGET_BUNDLE_DIR:${target_name}> as ${AG_CODE_SIGN_IDENTITY}"
+    COMMAND
+      ${CMAKE_COMMAND} -E remove_directory $<TARGET_BUNDLE_DIR:${target_name}>/Contents/_CodeSignature
+    COMMAND
+      /usr/bin/codesign --force --sign ${AG_CODE_SIGN_IDENTITY} --timestamp=none $<TARGET_BUNDLE_DIR:${target_name}>
+    )
 endmacro()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
