@@ -293,6 +293,9 @@ class PluginSearchWindow : public TopLevelWindow, public KeyListener, public Log
         ClickFunction m_onClick;
     };
 
+    // uses the first plugin of the tree below item
+    bool useFirstMatch(TreeViewItem* item);
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PluginSearchWindow)
 };
 

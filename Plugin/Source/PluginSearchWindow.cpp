@@ -88,6 +88,8 @@ bool PluginSearchWindow::keyPressed(const KeyPress& kp, Component*) {
             if (auto item = dynamic_cast<TreeLayout*>(m_tree.getSelectedItem(0))) {
                 item->itemClicked();
             }
+        } else if (m_search.getText().isNotEmpty()) {
+            useFirstMatch(m_tree.getRootItem());
         }
         return true;
     } else if (kp.isKeyCurrentlyDown(KeyPress::tabKey)) {
@@ -108,6 +110,28 @@ bool PluginSearchWindow::keyPressed(const KeyPress& kp, Component*) {
             m_tree.grabKeyboardFocus();
         }
         return true;
+    }
+    return false;
+}
+
+bool PluginSearchWindow::useFirstMatch(TreeViewItem* item) {
+    if (nullptr != dynamic_cast<TreePlugin*>(item)) {
+        if (auto* layout = dynamic_cast<TreeLayout*>(item->getSubItem(0))) {
+            if (item->getNumSubItems() == 1) {
+                layout->itemClicked();
+            } else {
+                // let the user pick one of the layouts
+                item->setOpen(true);
+                layout->setSelected(true, true);
+                m_tree.scrollToKeepItemVisible(layout);
+            }
+            return true;
+        }
+    }
+    for (int i = 0; i < item->getNumSubItems(); i++) {
+        if (useFirstMatch(item->getSubItem(i))) {
+            return true;
+        }
     }
     return false;
 }
