@@ -34,7 +34,7 @@ DiagnosticsTab::DiagnosticsTab(bool crashReporting) {
 
     row++;
 
-    m_crashReportingLbl.setText("Send crash reports (please enable if you have issues!):",
+    m_crashReportingLbl.setText("Send crash reports, with log and trace files (can contain host names and paths):",
                                 NotificationType::dontSendNotification);
     m_crashReportingLbl.setBounds(getLabelBounds(row));
     addAndMakeVisible(m_crashReportingLbl);

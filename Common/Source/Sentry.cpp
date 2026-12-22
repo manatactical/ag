@@ -26,16 +26,22 @@ namespace Sentry {
 
 #if AG_SENTRY_ENABLED
 static std::atomic_bool l_sentryEnabled{true};
-static std::atomic_bool l_sentryInitialized{false};
+// sentry is per process, the plugin instances in it share it
+static std::mutex l_mtx;
+static bool l_sentryInitialized = false;
+static int l_refCount = 0;
 #endif
 
 void initialize() {
 #if AG_SENTRY_ENABLED
     auto crashpadPath = Defaults::getSentryCrashpadPath();
     setLogTagStatic("sentry");
+    std::lock_guard<std::mutex> lock(l_mtx);
+    l_refCount++;
     if (juce_isRunningUnderDebugger()) {
         logln("not initializing sentry: debugger detected");
-    } else if (l_sentryEnabled && crashpadPath.isNotEmpty() && !l_sentryInitialized.exchange(true)) {
+    } else if (l_sentryEnabled && crashpadPath.isNotEmpty() && !l_sentryInitialized) {
+        l_sentryInitialized = true;
         logln("initializing crash reporting...");
         sentry_options_t* options = sentry_options_new();
         sentry_options_set_dsn(options, AG_SENTRY_DSN);
@@ -76,8 +82,10 @@ void initialize() {
 
 void cleanup() {
 #if AG_SENTRY_ENABLED
-    if (l_sentryInitialized.exchange(false)) {
+    std::lock_guard<std::mutex> lock(l_mtx);
+    if (l_refCount > 0 && --l_refCount == 0 && l_sentryInitialized) {
         sentry_close();
+        l_sentryInitialized = false;
     }
 #endif
 }

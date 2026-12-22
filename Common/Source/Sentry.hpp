@@ -11,6 +11,7 @@
 namespace e47 {
 namespace Sentry {
 
+// reference counted: the last cleanup() ends reporting, so call it once for every initialize()
 void initialize();
 void cleanup();
 void setEnabled(bool b);

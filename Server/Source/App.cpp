@@ -432,6 +432,8 @@ void App::restartServer(bool rescan, bool wipeCache) {
             }
             // the old server is destroyed here when srv goes out of scope, outside the lock
         }
+        // pairs with the initialize() of the old server, the new one calls it again
+        Sentry::cleanup();
         if (m_shuttingDown) {
             logln("shutting down, not starting a new server");
             m_restarting = false;
