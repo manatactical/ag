@@ -36,6 +36,14 @@ Client::~Client() {
     count--;
 }
 
+bool Client::configFileChanged(const File& file, std::pair<int64, int64>& stamp) {
+    std::pair<int64, int64> current(file.getLastModificationTime().toMilliseconds(), file.getSize());
+    // a missing file has no stamp, so it always counts as changed
+    bool changed = current != stamp || current == std::pair<int64, int64>();
+    stamp = current;
+    return changed;
+}
+
 void Client::run() {
     traceScope();
     logln("entering client loop");
@@ -43,26 +51,35 @@ void Client::run() {
     uint32 syncSeconds = 10;
     uint32 loops = 0;
     MessageFactory msgFactory(this);
+#ifndef AG_UNIT_TESTS
+    std::pair<int64, int64> cfgStamp;
+#endif
     while (!threadShouldExit()) {
         purgeRetiredStreamers();
 #ifndef AG_UNIT_TESTS
         // Check for config updates from other clients
-        auto cfg = configParseFile(Defaults::getConfigFileName(Defaults::ConfigPlugin));
-        int newNum;
-        if (!jsonGetValue(cfg, "BufferSettingByPlugin", false)) {
-            newNum = jsonGetValue(cfg, "NumberOfBuffers", NUM_OF_BUFFERS.load());
-            if (NUM_OF_BUFFERS != newNum) {
-                logln("number of buffers changed from " << NUM_OF_BUFFERS << " to " << newNum);
-                NUM_OF_BUFFERS = newNum;
-                reconnect();
+        File cfgFile(Defaults::getConfigFileName(Defaults::ConfigPlugin));
+        if (configFileChanged(cfgFile, cfgStamp)) {
+            auto cfg = configParseFile(cfgFile.getFullPathName());
+            if (cfg.empty()) {
+                cfgStamp = {};  // missing or broken, keep looking at it on every round
             }
+            int newNum;
+            if (!jsonGetValue(cfg, "BufferSettingByPlugin", false)) {
+                newNum = jsonGetValue(cfg, "NumberOfBuffers", NUM_OF_BUFFERS.load());
+                if (NUM_OF_BUFFERS != newNum) {
+                    logln("number of buffers changed from " << NUM_OF_BUFFERS << " to " << newNum);
+                    NUM_OF_BUFFERS = newNum;
+                    reconnect();
+                }
+            }
+            newNum = jsonGetValue(cfg, "LoadPluginTimeoutMS", LOAD_PLUGIN_TIMEOUT.load());
+            if (LOAD_PLUGIN_TIMEOUT != newNum) {
+                logln("timeout for leading a plugin changed from " << LOAD_PLUGIN_TIMEOUT << " to " << newNum);
+                LOAD_PLUGIN_TIMEOUT = newNum;
+            }
+            m_processor->loadConfig(cfg, true);
         }
-        newNum = jsonGetValue(cfg, "LoadPluginTimeoutMS", LOAD_PLUGIN_TIMEOUT.load());
-        if (LOAD_PLUGIN_TIMEOUT != newNum) {
-            logln("timeout for leading a plugin changed from " << LOAD_PLUGIN_TIMEOUT << " to " << newNum);
-            LOAD_PLUGIN_TIMEOUT = newNum;
-        }
-        m_processor->loadConfig(cfg, true);
 #endif
 
         // Start/stop tray connection, if the setting changed

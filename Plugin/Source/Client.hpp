@@ -198,6 +198,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
                    const String& settings, const String& layout, uint64 monoChannels, String& err);
     // false with err set, if the reply of the server to AddPlugin is a failure or can not be used
     static bool checkAddPluginResult(const json& j, String& err);
+    // true if the modification time or the size differ from the ones in stamp, which gets updated
+    static bool configFileChanged(const File& file, std::pair<int64, int64>& stamp);
     void delPlugin(int idx);
     void editPlugin(int idx, int channel, int x, int y);
     void hidePlugin();

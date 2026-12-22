@@ -246,6 +246,24 @@ class AudioStreamerTest : public UnitTest {
 
         mock.startThread();
 
+        beginTest("The config is only read again after a change");
+        {
+            TemporaryFile tmp;
+            auto file = tmp.getFile();
+            std::pair<int64, int64> stamp;
+            expect(Client::configFileChanged(file, stamp), "missing");
+            expect(Client::configFileChanged(file, stamp), "still missing");
+            file.replaceWithText("{}");
+            expect(Client::configFileChanged(file, stamp), "created");
+            expect(!Client::configFileChanged(file, stamp), "unchanged");
+            file.replaceWithText("{ }");
+            expect(Client::configFileChanged(file, stamp), "new size");
+            expect(file.setLastModificationTime(Time(2000, 0, 1, 0, 0)));
+            expect(Client::configFileChanged(file, stamp), "new time");
+            file.deleteFile();
+            expect(Client::configFileChanged(file, stamp), "deleted");
+        }
+
         beginTest("Plugin Init");
 
         double sampleRate = 48000.0;
