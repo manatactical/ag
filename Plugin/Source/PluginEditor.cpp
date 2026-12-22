@@ -489,13 +489,18 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
             auto& loadedPlug = m_processor.getLoadedPlugin(idx);
             auto& params = loadedPlug.getActiveParams();
             int channel = loadedPlug.activeChannel;
+            // the chain can change while the menu is open
+            auto samePlugin = [this, idx, id = loadedPlug.id] { return m_processor.getLoadedPlugin(idx).id == id; };
 
             PopupMenu m;
             PopupMenu mPresets;
             int preset = 0;
             for (auto& p : loadedPlug.presets) {
-                mPresets.addItem(p, [this, idx, channel, preset] {
+                mPresets.addItem(p, [this, idx, channel, preset, samePlugin] {
                     traceScope();
+                    if (!samePlugin()) {
+                        return;
+                    }
                     m_processor.getClient().setPreset(idx, channel, preset);
                 });
                 preset++;
@@ -504,21 +509,30 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
             m.addSeparator();
 
             PopupMenu mParams;
-            mParams.addItem("Assign all", [this, idx, channel, &params] {
-                for (auto& p : params) {
-                    if (p.automationSlot == -1) {
-                        if (!m_processor.enableParamAutomation(idx, channel, p.idx)) {
-                            break;
-                        }
+            // the parameters can change as well, look them up again on click
+            auto forEachParam = [this, idx, channel, samePlugin](std::function<bool(const Client::Parameter&)> fn) {
+                auto& plug = m_processor.getLoadedPlugin(idx);
+                if (!samePlugin() || channel < 0 || (size_t)channel >= plug.params.size()) {
+                    return;
+                }
+                for (auto& p : plug.params[(size_t)channel]) {
+                    if (!fn(p)) {
+                        break;
                     }
                 }
+            };
+            mParams.addItem("Assign all", [this, idx, channel, forEachParam] {
+                forEachParam([&](const Client::Parameter& p) {
+                    return p.automationSlot != -1 || m_processor.enableParamAutomation(idx, channel, p.idx);
+                });
             });
-            mParams.addItem("Unassign all", [this, idx, channel, &params] {
-                for (auto& p : params) {
+            mParams.addItem("Unassign all", [this, idx, channel, forEachParam] {
+                forEachParam([&](const Client::Parameter& p) {
                     if (p.automationSlot > -1) {
                         m_processor.disableParamAutomation(idx, channel, p.idx);
                     }
-                }
+                    return true;
+                });
             });
             mParams.addSeparator();
 
@@ -529,8 +543,11 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                     name << " -> [" << p.automationSlot << "]";
                     enabled = true;
                 }
-                mParams.addItem(name, true, enabled, [this, idx, channel, paramIdx = p.idx, enabled] {
+                mParams.addItem(name, true, enabled, [this, idx, channel, paramIdx = p.idx, enabled, samePlugin] {
                     traceScope();
+                    if (!samePlugin()) {
+                        return;
+                    }
                     if (enabled) {
                         m_processor.disableParamAutomation(idx, channel, paramIdx);
                     } else {
@@ -984,7 +1001,7 @@ void PluginEditor::showServerMenu() {
         }
     }
 
-    auto& servers = m_processor.getServers();
+    auto servers = m_processor.getServers();
     for (auto s : servers) {
         bool skip = false;
         for (auto& s2 : serversMDNS) {
