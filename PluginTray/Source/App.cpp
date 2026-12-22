@@ -328,7 +328,9 @@ void App::handleMessage(const PluginTrayMessage& msg, Connection& sender) {
         auto srv = getServerString(&sender);
         auto plugin = ServerPlugin::fromString(msg.data["plugin"].get<std::string>());
         auto& recents = m_recents[srv];
-        if (!recents.contains(plugin)) {
+        if (recents.indexOf(plugin) != 0) {
+            // a reused one moves to the front
+            recents.removeFirstMatchingValue(plugin);
             recents.insert(0, plugin);
             if (recents.size() > 10) {
                 recents.remove(10);
