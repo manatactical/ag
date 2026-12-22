@@ -2,7 +2,7 @@
 #
 # Author: Andreas Pohl
 
-import os, argparse, sys, shutil, glob, subprocess, zipfile, locale, ssl, json
+import os, argparse, sys, shutil, glob, subprocess, zipfile, locale, hashlib, json
 from urllib import request
 
 lastLogMsgLen = 0
@@ -450,15 +450,17 @@ def archive(args):
         shutil.rmtree(targetDir + '/' + debSymDir)
     shutil.copytree(debSymDir, targetDir + '/' + debSymDir)
 
-def downloadFile(url, target):
+def downloadFile(url, target, sha256):
     log('-> downloading ' + target)
 
-    # disable ssl verify
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    with request.urlopen(url, context=ctx) as u, open(target, 'wb') as f:
-        f.write(u.read())
+    with request.urlopen(url) as u:
+        data = u.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != sha256:
+        log('error: checksum of ' + url + ' is ' + digest + ', expected ' + sha256)
+        sys.exit(1)
+    with open(target, 'wb') as f:
+        f.write(data)
 
 def extractFile(f):
     log('-> extracting ' + f)
@@ -469,25 +471,27 @@ def tests(args):
     buildDir = getBuildDir(args)
     platform = getPlatform(args)
 
-    if not os.path.isdir('TestsData'):
-        log('downloading tests data...')
-        os.mkdir('TestsData')
-        os.mkdir('TestsData/macos')
-        os.mkdir('TestsData/windows')
-        downloadFile('http://stone-voices.ru/download.php?file=dreverb_1.0_mac_86_64.zip',
-                     'TestsData/macos/dreverb_1.0_mac_86_64.zip')
-        downloadFile('http://stone-voices.ru/download.php?file=dreverb_1.0_win_86_64.zip',
-                     'TestsData/windows/dreverb_1.0_win_86_64.zip')
-        downloadFile('https://3fef17d2-0d9a-400d-abff-458b86c18a2a.usrfiles.com/archives/3fef17_50d7b255dbd34b3ca8c99c4e4db85bca.zip',
-                     'TestsData/macos/2rulessynth1.1-mac.zip')
-        downloadFile('https://3fef17d2-0d9a-400d-abff-458b86c18a2a.usrfiles.com/archives/3fef17_26e379c8b1734ac4bd485cd2596ac970.zip',
-                     'TestsData/windows/2rulessynth1.1-win.zip')
-        downloadFile('https://pluginguru.net/wp-content/uploads/2022/01/LoudMax_v1_41_Mac.zip', 'TestsData/macos/LoudMax_v1_41_Mac.zip')
-        downloadFile('https://www.dropbox.com/s/t5pqcl7xnj6mwn8/LoudMax_v1_41_WIN_VST3.zip?dl=1', 'TestsData/windows/LoudMax_v1_41_WIN_VST3.zip')
-
-        log('extracting tests data...')
-        for f in glob.glob('TestsData/**/*.zip'):
-            extractFile(f)
+    testsData = {
+        'macos': [
+            ('https://stone-voices.com/download.php?file=dreverb_1.0_mac_86_64.zip', 'dreverb_1.0_mac_86_64.zip',
+             '8d1b7e9bee8d685b095beaab58b30f058ec225a81f318aee8806e05b7fc590e1'),
+            ('https://3fef17d2-0d9a-400d-abff-458b86c18a2a.usrfiles.com/archives/3fef17_50d7b255dbd34b3ca8c99c4e4db85bca.zip',
+             '2rulessynth1.1-mac.zip', '7a46852b25d0fd5f96b1f9c2cb0503edb8387a51a34c53528391a357a861f9a7')],
+            # LoudMax for macOS is gone from its download server, so the server tests need it copied in by hand
+        'windows': [
+            ('https://stone-voices.com/download.php?file=dreverb_1.0_win_86_64.zip', 'dreverb_1.0_win_86_64.zip',
+             'f90a572c66dbecac53f03f978874e8852d3a2f50eaf157bb5b0d05cff4e27b5b'),
+            ('https://3fef17d2-0d9a-400d-abff-458b86c18a2a.usrfiles.com/archives/3fef17_26e379c8b1734ac4bd485cd2596ac970.zip',
+             '2rulessynth1.1-win.zip', '1b4ea434ae28f24092e7dc4804c52a2075b03f4f0d6caf4d6de5787ed069dd57'),
+            ('https://www.dropbox.com/s/t5pqcl7xnj6mwn8/LoudMax_v1_41_WIN_VST3.zip?dl=1', 'LoudMax_v1_41_WIN_VST3.zip',
+             '0157d865ffdde85dd7c4f8a5280aedbe9e742a03d035dd92a6b0ad73eedd26c0')]
+    }
+    for url, name, sha256 in testsData.get(platform, []):
+        target = 'TestsData/' + platform + '/' + name
+        if not os.path.isfile(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            downloadFile(url, target, sha256)
+            extractFile(target)
 
     for t in ['testrunner-server', 'testrunner-fx']:
         if platform == 'windows':
