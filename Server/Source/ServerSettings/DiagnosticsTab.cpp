@@ -20,6 +20,7 @@ DiagnosticsTab::DiagnosticsTab(bool crashReporting) {
 
     m_logger.setBounds(getCheckBoxBounds(row));
     m_logger.setToggleState(Logger::isEnabled(), NotificationType::dontSendNotification);
+    m_logger.setTitle(m_loggerLbl.getText());
     addAndMakeVisible(m_logger);
 
     row++;
@@ -30,6 +31,7 @@ DiagnosticsTab::DiagnosticsTab(bool crashReporting) {
 
     m_tracer.setBounds(getCheckBoxBounds(row));
     m_tracer.setToggleState(Tracer::isEnabled(), NotificationType::dontSendNotification);
+    m_tracer.setTitle(m_tracerLbl.getText());
     addAndMakeVisible(m_tracer);
 
     row++;
@@ -41,6 +43,7 @@ DiagnosticsTab::DiagnosticsTab(bool crashReporting) {
 
     m_crashReporting.setBounds(getCheckBoxBounds(row));
     m_crashReporting.setToggleState(crashReporting, NotificationType::dontSendNotification);
+    m_crashReporting.setTitle(m_crashReportingLbl.getText());
     addAndMakeVisible(m_crashReporting);
 }
 

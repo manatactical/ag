@@ -18,6 +18,7 @@ MainTab::MainTab(MainSettings mainSettings) {
 
     m_nameText.setText(mainSettings.name);
     m_nameText.setBounds(getWideFieldBounds(row));
+    m_nameText.setTitle(m_nameLabel.getText());
     addAndMakeVisible(m_nameText);
 
     row++;
@@ -49,6 +50,7 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_sandboxMode.addItem("Plugin Isolation", 3);
     m_sandboxMode.setSelectedItemIndex(mainSettings.mode);
     m_sandboxMode.setTooltip(tooltip);
+    m_sandboxMode.setTitle(m_sandboxLabel.getText());
     addAndMakeVisible(m_sandboxMode);
 
     row++;
@@ -64,6 +66,7 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_bindAddressText.setText(mainSettings.bindAddress);
     m_bindAddressText.setBounds(getWideFieldBounds(row));
     m_bindAddressText.setTooltip(tooltip);
+    m_bindAddressText.setTitle(m_bindAddressLabel.getText());
     addAndMakeVisible(m_bindAddressText);
 
     row++;
@@ -79,6 +82,7 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_allowedHostsText.setText(mainSettings.allowedHosts.joinIntoString(", "));
     m_allowedHostsText.setBounds(getWideFieldBounds(row));
     m_allowedHostsText.setTooltip(tooltip);
+    m_allowedHostsText.setTitle(m_allowedHostsLabel.getText());
     addAndMakeVisible(m_allowedHostsText);
 
     row++;
@@ -93,6 +97,7 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_clipboardSync.setBounds(getCheckBoxBounds(row));
     m_clipboardSync.setToggleState(mainSettings.clipboardSync, NotificationType::dontSendNotification);
     m_clipboardSync.setTooltip(tooltip);
+    m_clipboardSync.setTitle(m_clipboardSyncLabel.getText());
     addAndMakeVisible(m_clipboardSync);
 }
 
