@@ -554,7 +554,7 @@ class PluginProcessor : public AudioProcessor,
     std::atomic_bool m_loadedPluginsOk{false};
     std::atomic_uint64_t m_loadedPluginsCount{0};
     int m_autoReconnects = 0;
-    int m_activePlugin = -1;
+    std::atomic_int m_activePlugin{-1};
     int m_lastActivePlugin = -1;
     uint32 m_syncCount = 0;
     bool m_editAlways = true;

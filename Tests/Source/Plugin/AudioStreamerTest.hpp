@@ -27,6 +27,7 @@ class AudioStreamerTest : public UnitTest {
     // behaviour of the mock server and what it has seen
     std::atomic_int m_replyDelayMs{0};  // for the next audio reply only
     std::atomic_int m_loadDelayMs{0};
+    std::atomic_int m_settingsDelayMs{0};
     std::atomic_bool m_breakLoads{false};  // fail loads in a way that makes the client reconnect
     std::atomic_bool m_loadsOk{false};
     std::atomic_int m_handshakes{0};
@@ -75,6 +76,7 @@ class AudioStreamerTest : public UnitTest {
                     std::lock_guard<std::mutex> lock(m_seenMtx);
                     m_fetched.push_back(idx);
                 }
+                Thread::sleep(m_settingsDelayMs);
                 Message<PluginSettings> res(&tag);
                 PLD(res).setString("s" + String(idx));
                 res.send(cmd);
@@ -513,6 +515,52 @@ class AudioStreamerTest : public UnitTest {
             expectEquals(getLoads().joinIntoString(","), String("p1,p1,,p1"));
         }
 
+        beginTest("Closing the editor does not wait for the server");
+        {
+            m_loadsOk = true;
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            p.setSyncRemoteMode(PluginProcessor::SYNC_DISABLED);
+            expect(p.setState(pluginState(p, 2)));
+            connect(p, 2);
+            expect(waitFor([&] { return p.getLoadedPlugin(1).ok; }, 15000), "not loaded");
+            Thread::sleep(200);
+
+            auto fetched = [&] {
+                std::lock_guard<std::mutex> lock(m_seenMtx);
+                return m_fetched;
+            };
+            auto hideTimeMs = [&] {
+                auto start = Time::getMillisecondCounter();
+                p.hidePlugin();
+                return (int)(Time::getMillisecondCounter() - start);
+            };
+
+            p.editPlugin(0, 0, 0, 0);
+            {
+                std::lock_guard<std::mutex> lock(m_seenMtx);
+                m_fetched.clear();
+            }
+            m_settingsDelayMs = 1000;
+            expectLessThan(hideTimeMs(), 500);
+            expect(waitFor([&] { return !fetched().empty(); }, 3000), "no fetch");
+            // blocks until the fetch of all plugins is done
+            expectEquals(p.getLoadedPlugin(1).settings, String("s1"));
+            expectEquals(p.getLoadedPlugin(0).settings, String("s0"));
+            m_settingsDelayMs = 0;
+
+            // the server is busy loading, the hide message has to wait for it, not the caller
+            p.editPlugin(0, 0, 0, 0);
+            resetSeen();
+            m_loadDelayMs = 1500;
+            p.getClient().reconnect();
+            expect(waitFor([&] { return !getLoads().isEmpty(); }, 10000), "no reload");
+            expectLessThan(hideTimeMs(), 500);
+            expect(waitFor([&] { return getLoads().size() == 2; }, 10000), "chain not loaded");
+            m_loadDelayMs = 0;
+            expectEquals(p.getLoadedPlugin(1).settings, String("s1"));
+            m_loadsOk = false;
+        }
+
         beginTest("Sync fetches the active plugin every time, the others every 6th time");
         {
             PluginProcessor p(AudioProcessor::wrapperType_Undefined);
@@ -556,7 +604,17 @@ class AudioStreamerTest : public UnitTest {
             p.editPlugin(3, 0, 0, 0);
             expectEquals(fetched(sync), String("1,3,4"), "active between two syncs");
             expectEquals(fetched([&] { p.fetchPluginSettings(); }), all, "before a reconnect");
-            expectEquals(fetched([&] { p.hidePlugin(); }), all, "editor closed");
+            expectEquals(fetched([&] {
+                             p.hidePlugin();
+                             // the client thread fetches them
+                             waitFor(
+                                 [&] {
+                                     std::lock_guard<std::mutex> lock(m_seenMtx);
+                                     return m_fetched.size() == 6;
+                                 },
+                                 5000);
+                         }),
+                         all, "editor closed");
             m_loadsOk = false;
         }
 

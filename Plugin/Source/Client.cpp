@@ -142,6 +142,16 @@ void Client::run() {
             }
         }
 
+        // requests of the message thread, which must not wait for the server
+        if (isReadyLockFree()) {
+            if (m_hideRequested.exchange(false)) {
+                hidePlugin();
+            }
+            if (m_settingsFetchRequested.exchange(false)) {
+                m_processor->fetchPluginSettings();
+            }
+        }
+
         // CPU load update
         if ((loops % cpuUpdateSeconds == 0) && isReadyLockFree()) {
             updateCPULoad();
@@ -157,7 +167,8 @@ void Client::run() {
 
         if (isReadyLockFree()) {
             TimeStatistic::Timeout timeout(1000);
-            while (isReadyLockFree() && timeout.getMillisecondsLeft() > 0 && !threadShouldExit()) {
+            while (isReadyLockFree() && timeout.getMillisecondsLeft() > 0 && !threadShouldExit() &&
+                   !m_settingsFetchRequested) {
                 MessageHelper::Error err;
                 auto msg = msgFactory.getNextMessage(m_cmdIn.get(), &err, 100);
                 if (nullptr != msg) {
@@ -511,7 +522,7 @@ bool Client::isReady(int timeout) {
                   audioConnectionOk();
         m_clientMtx.unlock();
     } else {
-        logln(getLoadedPluginsString() << ": error: isReady can't acquire lock, locked by " << m_clientMtxId);
+        logln(getLoadedPluginsString() << ": error: isReady can't acquire lock, locked by " << m_clientMtxId.load());
         m_error = true;
     }
     return !m_error && m_ready;
@@ -754,6 +765,7 @@ void Client::editPlugin(int idx, int channel, int x, int y) {
     if (!isReadyLockFree()) {
         return;
     };
+    m_hideRequested = false;  // a pending hide must not close the editor that gets opened now
     Message<EditPlugin> msg(this);
     DATA(msg)->index = idx;
     DATA(msg)->channel = channel;
@@ -769,7 +781,12 @@ void Client::hidePlugin() {
         return;
     };
     Message<HidePlugin> msg(this);
-    LockByID lock(*this, HIDEPLUGIN);
+    // the message thread must not wait for a chain load, the client thread sends it later then
+    LockByID lock(*this, HIDEPLUGIN, false);
+    if (!lock.locked) {
+        m_hideRequested = true;
+        return;
+    }
     msg.send(m_cmdOut.get());
 }
 

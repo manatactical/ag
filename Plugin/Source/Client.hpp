@@ -203,6 +203,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     void delPlugin(int idx);
     void editPlugin(int idx, int channel, int x, int y);
     void hidePlugin();
+    // the client thread fetches the settings of all plugins, so that the caller does not wait for the server
+    void requestSettingsFetch() { m_settingsFetchRequested = true; }
     String getPluginSettings(int idx);
     void setPluginSettings(int idx, String settings);
     void bypassPlugin(int idx);
@@ -267,6 +269,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     bool m_srvLocalMode = false;
     int m_srvLoadLastUpdated = 0;
     std::atomic_bool m_needsReconnect{false};
+    std::atomic_bool m_settingsFetchRequested{false};
+    std::atomic_bool m_hideRequested{false};
     double m_sampleRate = 0;
     bool m_doublePrecission = false;
 
@@ -334,7 +338,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
                     locked = true;
                     traceln("locked");
                 } else {
-                    traceln("lock failed, lock aquired by id " << client.m_clientMtxId);
+                    traceln("lock failed, lock aquired by id " << client.m_clientMtxId.load());
                 }
             }
         }
@@ -367,7 +371,7 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
     };
 
     std::mutex m_clientMtx;
-    LockID m_clientMtxId = NOLOCK;
+    std::atomic<LockID> m_clientMtxId{NOLOCK};
 
     std::unique_ptr<StreamingSocket> m_cmdOut;
     std::unique_ptr<StreamingSocket> m_cmdIn;

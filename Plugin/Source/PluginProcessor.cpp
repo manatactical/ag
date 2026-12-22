@@ -1500,15 +1500,15 @@ void PluginProcessor::hidePlugin(bool updateServer) {
     if (m_activePlugin < 0) {
         return;
     }
-    logln("hiding plugin: active plugin " << m_activePlugin << ", "
+    logln("hiding plugin: active plugin " << m_activePlugin.load() << ", "
                                           << (updateServer ? "updating server" : "not updating server"));
     if (updateServer) {
         m_client->hidePlugin();
     }
-    // without an open editor sync() does not run (by default), a reload would restore stale settings
-    fetchPluginSettings();
     m_lastActivePlugin = m_activePlugin;
     m_activePlugin = -1;
+    // without an open editor sync() does not run (by default), a reload would restore stale settings
+    m_client->requestSettingsFetch();
 }
 
 void PluginProcessor::hidePluginFromServer(int idx) {
