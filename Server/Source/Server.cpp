@@ -106,7 +106,7 @@ void Server::loadConfig() {
     if (jsonHasValue(cfg, "VST3Folders") && cfg["VST3Folders"].size() > 0) {
         logln("VST3 custom folders:");
         for (auto& s : cfg["VST3Folders"]) {
-            if (s.get<std::string>().length() > 0) {
+            if (s.is_string() && s.get<std::string>().length() > 0) {
                 logln("  " << s.get<std::string>());
                 m_vst3Folders.add(s.get<std::string>());
             }
@@ -118,7 +118,7 @@ void Server::loadConfig() {
     if (jsonHasValue(cfg, "VST2Folders") && cfg["VST2Folders"].size() > 0) {
         logln("VST2 custom folders:");
         for (auto& s : cfg["VST2Folders"]) {
-            if (s.get<std::string>().length() > 0) {
+            if (s.is_string() && s.get<std::string>().length() > 0) {
                 logln("  " << s.get<std::string>());
                 m_vst2Folders.add(s.get<std::string>());
             }
@@ -133,7 +133,7 @@ void Server::loadConfig() {
     if (jsonHasValue(cfg, "LV2Folders") && cfg["LV2Folders"].size() > 0) {
         logln("LV2 custom folders:");
         for (auto& s : cfg["LV2Folders"]) {
-            if (s.get<std::string>().length() > 0) {
+            if (s.is_string() && s.get<std::string>().length() > 0) {
                 logln("  " << s.get<std::string>());
                 m_lv2Folders.add(s.get<std::string>());
             }
@@ -144,7 +144,10 @@ void Server::loadConfig() {
     // the plugin can only decode webp, so MJPEG would break the remote editor
     m_screenCapturingFFmpegEncMode = ScreenRecorder::WEBP;
     m_screenCapturingOff = jsonGetValue(cfg, "ScreenCapturingOff", m_screenCapturingOff);
-    m_screenCapturingFFmpegQuality = jsonGetValue(cfg, "ScreenCapturingFFmpegQual", m_screenCapturingFFmpegQuality);
+    // the encoder indexes its quality table with this
+    m_screenCapturingFFmpegQuality = jlimit(
+        ScreenRecorder::ENC_QUALITY_LOW, ScreenRecorder::ENC_QUALITY_HIGH,
+        jsonGetValue(cfg, "ScreenCapturingFFmpegQual", m_screenCapturingFFmpegQuality));
     String scmode;
     if (m_screenCapturingOff || m_sandboxModeRuntime == SANDBOX_PLUGIN) {
         scmode = "off";
@@ -194,7 +197,9 @@ void Server::loadConfig() {
     m_pluginExclude.clear();
     if (jsonHasValue(cfg, "ExcludePlugins")) {
         for (auto& s : cfg["ExcludePlugins"]) {
-            m_pluginExclude.insert(s.get<std::string>());
+            if (s.is_string()) {
+                m_pluginExclude.insert(s.get<std::string>());
+            }
         }
     }
 }
