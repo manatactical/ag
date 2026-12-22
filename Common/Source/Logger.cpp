@@ -89,6 +89,7 @@ void Logger::log(String msg) {
 }
 
 void Logger::logMsg(const String& msg) {
+    std::lock_guard<std::mutex> lock(m_outMtx);
     if (m_outstream.is_open()) {
         m_outstream << msg.toStdString() << std::endl;
     }

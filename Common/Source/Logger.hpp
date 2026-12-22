@@ -49,6 +49,7 @@ class Logger : public Thread {
     size_t m_msgQIdx = 0;
     std::mutex m_mtx;
     std::condition_variable m_cv;
+    std::mutex m_outMtx;  // several threads write when logging directly
 
     bool m_logToErr = false;
     bool m_debugger = false;
