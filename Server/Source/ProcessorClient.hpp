@@ -63,7 +63,7 @@ class ProcessorClient : public Thread, public LogTag {
     const json& getParameters();
     int getNumPrograms();
     const String getProgramName(int);
-    void setCurrentProgram(int);
+    void setCurrentProgram(int idx, int channel);
     void suspendProcessing(bool);
     void suspendProcessingRemoteOnly(bool);
     int getTotalNumOutputChannels();

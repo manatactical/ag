@@ -370,7 +370,8 @@ void Worker::handleMessage(std::shared_ptr<Message<AddPlugin>> msg) {
         } else {
             presets << "|";
         }
-        presets << proc->getProgramName(i);
+        // "|" separates the names on the wire
+        presets << proc->getProgramName(i).replaceCharacter('|', '/');
     }
     Message<Presets> msgPresets(this);
     msgPresets.payload.setString(presets);

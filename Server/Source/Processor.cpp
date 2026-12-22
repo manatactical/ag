@@ -1167,7 +1167,7 @@ json Processor::getParameters() {
                     for (auto& val : param->getAllValueStrings()) {
                         jparam["allValues"].push_back(val.toStdString());
                     }
-                    if (jparam["allValues"].size() == 0 && param->isDiscrete() && param->getNumSteps() < 64) {
+                    if (jparam["allValues"].size() == 0 && param->isDiscrete() && param->getNumSteps() > 1 && param->getNumSteps() < 64) {
                         // try filling values manually
                         float step = 1.0f / (param->getNumSteps() - 1);
                         for (int i = 0; i < param->getNumSteps(); i++) {
@@ -1441,7 +1441,7 @@ const String Processor::getProgramName(int idx) {
 void Processor::setCurrentProgram(int idx, int channel) {
     if (m_isClient) {
         if (auto c = getClient()) {
-            c->setCurrentProgram(idx);
+            c->setCurrentProgram(idx, channel);
         }
     } else {
         if (auto p = getPlugin(channel)) {

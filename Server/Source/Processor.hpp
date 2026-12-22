@@ -163,7 +163,7 @@ class Processor : public LogTagDelegate, public std::enable_shared_from_this<Pro
     bool removeBus(bool isInput);
     void setPlayHead(AudioPlayHead* phead);
     int getNumPrograms();
-    void setCurrentProgram(int channel, int idx);
+    void setCurrentProgram(int idx, int channel);
     const String getProgramName(int idx);
     int getTotalNumOutputChannels();
 

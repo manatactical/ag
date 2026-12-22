@@ -661,14 +661,15 @@ const String ProcessorClient::getProgramName(int i) {
     return {};
 }
 
-void ProcessorClient::setCurrentProgram(int i) {
+void ProcessorClient::setCurrentProgram(int idx, int channel) {
     traceScope();
 
     std::lock_guard<std::mutex> lock(m_cmdMtx);
 
     Message<Preset> msg(this);
     DATA(msg)->idx = 0;
-    DATA(msg)->preset = i;
+    DATA(msg)->preset = idx;
+    DATA(msg)->channel = channel;
     msg.send(m_sockCmdOut.get());
 }
 
