@@ -28,11 +28,13 @@ class AudioStreamerTest : public UnitTest {
     std::atomic_int m_replyDelayMs{0};  // for the next audio reply only
     std::atomic_int m_loadDelayMs{0};
     std::atomic_bool m_breakLoads{false};  // fail loads in a way that makes the client reconnect
+    std::atomic_bool m_loadsOk{false};
     std::atomic_int m_handshakes{0};
     std::atomic<uint64> m_channelMask{0};
     std::mutex m_seenMtx;
     std::vector<int> m_notes;  // note number, plus 1000 for a note on
     StringArray m_loads;
+    std::vector<int> m_fetched;  // plugin indexes of the GetPluginSettings requests
 
     std::vector<int> getNotes() {
         std::lock_guard<std::mutex> lock(m_seenMtx);
@@ -66,6 +68,19 @@ class AudioStreamerTest : public UnitTest {
             load.send(cmd);
             return;
         }
+        if (msg->getType() == GetPluginSettings::Type) {
+            if (auto get = Message<Any>::convert<GetPluginSettings>(msg)) {
+                int idx = get->payload.getNumber();
+                {
+                    std::lock_guard<std::mutex> lock(m_seenMtx);
+                    m_fetched.push_back(idx);
+                }
+                Message<PluginSettings> res(&tag);
+                PLD(res).setString("s" + String(idx));
+                res.send(cmd);
+            }
+            return;
+        }
         if (msg->getType() != AddPlugin::Type) {
             return;
         }
@@ -80,6 +95,17 @@ class AudioStreamerTest : public UnitTest {
         }
         Thread::sleep(m_loadDelayMs);
         Message<AddPluginResult> result(&tag);
+        if (m_loadsOk) {
+            PLD(result).setJson({{"success", true}, {"channelInstances", 1}});
+            result.send(cmd);
+            Message<Presets> presets(&tag);
+            PLD(presets).setString("");
+            presets.send(cmd);
+            Message<Parameters> params(&tag);
+            PLD(params).setJson(json::array());
+            params.send(cmd);
+            return;
+        }
         if (m_breakLoads && id.isNotEmpty()) {
             PLD(result).setJson({{"err", "x"}});
         } else {
@@ -485,6 +511,53 @@ class AudioStreamerTest : public UnitTest {
             p.reconnectByUser();
             expect(waitFor([&] { return getLoads().size() >= 4; }, 5000), "no reload");
             expectEquals(getLoads().joinIntoString(","), String("p1,p1,,p1"));
+        }
+
+        beginTest("Sync fetches the active plugin every time, the others every 6th time");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            p.setSyncRemoteMode(PluginProcessor::SYNC_DISABLED);
+            expect(p.setState(pluginState(p, 6)));
+            m_loadsOk = true;
+            p.getClient().setServer(String("127.0.0.1:999:test:0:0:1"));
+            p.prepareToPlay(48000.0, 512);
+            expect(waitFor([&] { return p.getLoadedPlugin(5).ok; }, 15000), "not loaded");
+            Thread::sleep(200);
+            p.setSyncRemoteMode(PluginProcessor::SYNC_ALWAYS);
+
+            auto fetched = [&](std::function<void()> fn) {
+                {
+                    std::lock_guard<std::mutex> lock(m_seenMtx);
+                    m_fetched.clear();
+                }
+                fn();
+                std::lock_guard<std::mutex> lock(m_seenMtx);
+                StringArray ret;
+                for (int idx : m_fetched) {
+                    ret.add(String(idx));
+                }
+                return ret.joinIntoString(",");
+            };
+            auto sync = [&] { p.sync(); };
+            String all = "0,1,2,3,4,5";
+
+            expectEquals(fetched(sync), all, "first");
+            for (int i = 0; i < 5; i++) {
+                expectEquals(fetched(sync), String(), "nothing active");
+            }
+            expectEquals(fetched(sync), all, "after a minute");
+
+            p.editPlugin(2, 0, 0, 0);
+            expectEquals(fetched(sync), String("2"), "active");
+            p.editPlugin(4, 0, 0, 0);
+            expectEquals(fetched(sync), String("2,4"), "the previous one once more");
+            expectEquals(fetched(sync), String("4"));
+            p.editPlugin(1, 0, 0, 0);
+            p.editPlugin(3, 0, 0, 0);
+            expectEquals(fetched(sync), String("1,3,4"), "active between two syncs");
+            expectEquals(fetched([&] { p.fetchPluginSettings(); }), all, "before a reconnect");
+            expectEquals(fetched([&] { p.hidePlugin(); }), all, "editor closed");
+            m_loadsOk = false;
         }
 
         beginTest("Transfer with MIDI: any event and held notes");

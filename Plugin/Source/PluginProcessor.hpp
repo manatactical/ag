@@ -166,6 +166,7 @@ class PluginProcessor : public AudioProcessor,
         bool ok = false;
         String error;
         int loadTimeouts = 0;  // loads that broke the connection, not saved
+        bool needsFetch = false;  // was active since the last settings fetch, not saved
 
         json toJson() {
             auto jpresets = json::array();
@@ -289,7 +290,8 @@ class PluginProcessor : public AudioProcessor,
 
     // Called by the client to trigger resyncing the remote plugin settings
     void sync();
-    void fetchPluginSettings();
+    // with all false only the active plugin, those active since the last fetch and those without settings
+    void fetchPluginSettings(bool all = true);
 
     // Called by the client to check for failed plugins that we want to auto retry
     void autoRetry();
@@ -554,6 +556,7 @@ class PluginProcessor : public AudioProcessor,
     int m_autoReconnects = 0;
     int m_activePlugin = -1;
     int m_lastActivePlugin = -1;
+    uint32 m_syncCount = 0;
     bool m_editAlways = true;
     StringArray m_servers;
     String m_activeServerFromCfg;

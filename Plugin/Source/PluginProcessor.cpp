@@ -1259,11 +1259,13 @@ void PluginProcessor::sync() {
     traceScope();
     traceln("sync mode is " << m_syncRemote);
     if ((m_syncRemote == SYNC_ALWAYS || (m_syncRemote == SYNC_WITH_EDITOR && nullptr != getActiveEditor()))) {
-        fetchPluginSettings();
+        // called every 10s. Fetching a state is costly for the server, the plugins nobody edits are only fetched about
+        // once a minute.
+        fetchPluginSettings(m_syncCount++ % 6 == 0);
     }
 }
 
-void PluginProcessor::fetchPluginSettings() {
+void PluginProcessor::fetchPluginSettings(bool all) {
     traceScope();
     // held across the requests: the chain must not be reordered in between
     std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
@@ -1272,10 +1274,12 @@ void PluginProcessor::fetchPluginSettings() {
     }
     for (int i = 0; i < (int)m_loadedPlugins.size(); i++) {
         auto& plug = m_loadedPlugins[(size_t)i];
-        if (plug.ok) {
+        if (plug.ok && (all || i == m_activePlugin || plug.needsFetch || plug.settings.isEmpty())) {
             auto settings = m_client->getPluginSettings(i);
             if (settings.length() > 0) {
                 plug.settings = std::move(settings);
+                // the active one gets fetched once more after it lost the focus
+                plug.needsFetch = i == m_activePlugin;
             }
         }
     }
@@ -1483,7 +1487,10 @@ void PluginProcessor::editPlugin(int idx, int channel, int x, int y) {
             }
         }
     }
-    getLoadedPlugin(idx).activeChannel = channel;
+    std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+    auto& plug = getLoadedPluginNoLock(idx);
+    plug.activeChannel = channel;
+    plug.needsFetch = true;
     m_activePlugin = idx;
 }
 
