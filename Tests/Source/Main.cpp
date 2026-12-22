@@ -20,6 +20,7 @@
 #endif
 
 #ifdef AG_UNIT_TEST_PLUGIN_FX
+#include "Common/TestsHelperTest.hpp"
 #include "Plugin/AudioStreamerTest.hpp"
 #include "Plugin/ReusablePrefixTest.hpp"
 #include "Plugin/AudioMessageTest.hpp"
@@ -97,11 +98,17 @@ class ConsoleApp : public JUCEApplicationBase {
                 for (auto& test : UnitTest::getAllTests()) {
                     runner.runTests({test});
                     resetTimeout();
+                    int testFails = 0;
                     for (int i = 0; i < runner.getNumResults(); i++) {
                         tests++;
                         if (runner.getResult(i)->failures > 0) {
-                            fails++;
+                            testFails++;
                         }
+                    }
+                    fails += testFails;
+                    if (testFails > 0 && test->getName() == "Scan Plugins") {
+                        logln("Stopping: the remaining tests need the plugins from " AG_TESTS_DATA);
+                        break;
                     }
                 }
 

@@ -13,6 +13,10 @@ include_directories(${CMAKE_SOURCE_DIR}/Tests/Source)
 include_directories(${CMAKE_SOURCE_DIR}/Server/Source)
 #include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Source/Server)
 
+if(AG_ENABLE_ASAN AND AG_ENABLE_TSAN)
+  message(FATAL_ERROR "AG_ENABLE_ASAN and AG_ENABLE_TSAN can not be combined.")
+endif()
+
 macro(ag_add_testrunner type)
   set(BINNAME "testrunner-${type}")
   message(STATUS "Target ${BINNAME} enabled.")
@@ -82,6 +86,16 @@ macro(ag_add_testrunner type)
   target_link_libraries(${BINNAME}
     PRIVATE
     ${LINK_LIBRARIES})
+
+  if(AG_ENABLE_ASAN)
+    set(AG_SANITIZER address)
+  elseif(AG_ENABLE_TSAN)
+    set(AG_SANITIZER thread)
+  endif()
+  if(AG_SANITIZER)
+    target_compile_options(${BINNAME} PRIVATE -fsanitize=${AG_SANITIZER} -fno-omit-frame-pointer -g)
+    target_link_options(${BINNAME} PRIVATE -fsanitize=${AG_SANITIZER})
+  endif()
 
 endmacro()
 

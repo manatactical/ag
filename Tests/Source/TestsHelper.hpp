@@ -42,30 +42,31 @@ struct TestPlayHead : AudioPlayHead {
         }                                                 \
     } while (0)
 
-#define checkBufferSamples(b, v)                                                                                   \
-    do {                                                                                                           \
-        bool __fail = false;                                                                                       \
-        for (int __c = 0; __c < b.getNumChannels() && !__fail; __c++) {                                            \
-            for (int __s = 0; __s < b.getNumSamples() && !__fail; __s++) {                                         \
-                auto __x = b.getSample(0, __s);                                                                    \
-                __fail = __x != v;                                                                                 \
-                expect(!__fail, "sample at channel " + String(__c) + ", position " + String(__s) + " should be " + \
-                                    String(v) + " but is " + String(__x));                                         \
-            }                                                                                                      \
-        }                                                                                                          \
+// describes the first sample that is off by more than the tolerance, empty if there is none
+inline String findBadSample(const AudioBuffer<float>& buf, float expected, int ch, int numChannels, int sample,
+                            int numSamples, float tolerance) {
+    for (int c = ch; c < ch + numChannels; c++) {
+        for (int s = sample; s < sample + numSamples; s++) {
+            auto x = buf.getSample(c, s);
+            if (!(std::abs(x - expected) <= tolerance)) {
+                return "sample at channel " + String(c) + ", position " + String(s) + " should be " + String(expected) +
+                       " but is " + String(x);
+            }
+        }
+    }
+    return {};
+}
+
+#define checkBufferSamples(b, v)                                                                             \
+    do {                                                                                                     \
+        auto __err = TestsHelper::findBadSample(b, v, 0, b.getNumChannels(), 0, b.getNumSamples(), 0.0f);    \
+        expect(__err.isEmpty(), __err);                                                                      \
     } while (0)
 
-#define checkBufferSamples2(b, v, ch, numChannels, sample, numSamples)                                             \
-    do {                                                                                                           \
-        bool __fail = false;                                                                                       \
-        for (int __c = ch; __c < ch + numChannels && !__fail; __c++) {                                             \
-            for (int __s = sample; __s < sample + numSamples && !__fail; __s++) {                                  \
-                auto __x = b.getSample(0, __s);                                                                    \
-                __fail = abs(__x - v) > 0.1;                                                                       \
-                expect(!__fail, "sample at channel " + String(__c) + ", position " + String(__s) + " should be " + \
-                                    String(v) + " but is " + String(__x));                                         \
-            }                                                                                                      \
-        }                                                                                                          \
+#define checkBufferSamples2(b, v, ch, numChannels, sample, numSamples)                                       \
+    do {                                                                                                     \
+        auto __err = TestsHelper::findBadSample(b, v, ch, numChannels, sample, numSamples, 0.1f);            \
+        expect(__err.isEmpty(), __err);                                                                      \
     } while (0)
 
 }  // namespace TestsHelper

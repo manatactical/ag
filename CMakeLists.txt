@@ -13,7 +13,8 @@ option(AG_ENABLE_DYNAMIC_LINKING "Enable dynamic linking of ffmpeg/webp." off)
 option(AG_ENABLE_CODE_SIGNING "Enable code signing." on)
 option(AG_ENABLE_DEBUG_COPY_STEP "Enable copying binaries after building in Debug mode (on macOS)." on)
 option(AG_ENABLE_SENTRY "Enable crash reporting via sentry." off)
-option(AG_ENABLE_ASAN "Enable AddressSanitizer." off)
+option(AG_ENABLE_ASAN "Enable AddressSanitizer for the server (Debug) and the test runners." off)
+option(AG_ENABLE_TSAN "Enable ThreadSanitizer for the test runners." off)
 option(AG_VST2_PLUGIN_ENABLED "Enable the VST2 plugins." off)
 option(AG_AAX_PLUGIN_ENABLED "Enable the AAX plugins." off)
 
@@ -90,8 +91,7 @@ include(FetchContent)
 find_package(Git REQUIRED)
 FetchContent_Declare(JUCE
   GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-  GIT_TAG 9.0.7
-  GIT_SHALLOW TRUE
+  GIT_TAG ae9ad0d7bc5f7a96d11c69b23c1560132aadb99a # 9.0.7
   # a patched working tree must not be touched again by git on re-configure
   UPDATE_DISCONNECTED TRUE
   PATCH_COMMAND ${CMAKE_COMMAND} -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
