@@ -80,6 +80,20 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_allowedHostsText.setBounds(getWideFieldBounds(row));
     m_allowedHostsText.setTooltip(tooltip);
     addAndMakeVisible(m_allowedHostsText);
+
+    row++;
+
+    tooltip.clear();
+    tooltip << "Send text copied on this computer to the connected client while a plugin editor is open.";
+    m_clipboardSyncLabel.setText("Send Clipboard to Client:", NotificationType::dontSendNotification);
+    m_clipboardSyncLabel.setBounds(getLabelBounds(row));
+    m_clipboardSyncLabel.setTooltip(tooltip);
+    addAndMakeVisible(m_clipboardSyncLabel);
+
+    m_clipboardSync.setBounds(getCheckBoxBounds(row));
+    m_clipboardSync.setToggleState(mainSettings.clipboardSync, NotificationType::dontSendNotification);
+    m_clipboardSync.setTooltip(tooltip);
+    addAndMakeVisible(m_clipboardSync);
 }
 
 void MainTab::paint(Graphics& g) {

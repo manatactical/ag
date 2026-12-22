@@ -189,6 +189,8 @@ void Server::loadConfig() {
     m_processingTraceTresholdMs = jsonGetValue(cfg, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
     m_loadPluginTimeoutMS = jmax(5000, jsonGetValue(cfg, "LoadPluginTimeoutMS", m_loadPluginTimeoutMS));
     logln("crash reporting is " << (m_crashReporting ? "enabled" : "disabled"));
+    m_clipboardSync = jsonGetValue(cfg, "ClipboardSync", m_clipboardSync);
+    logln("clipboard sync to the client is " << (m_clipboardSync ? "enabled" : "disabled"));
     m_sandboxMode = (SandboxMode)jsonGetValue(cfg, "SandboxMode", m_sandboxMode);
     logln("sandbox mode is " << (m_sandboxMode == SANDBOX_CHAIN    ? "chain isolation"
                                  : m_sandboxMode == SANDBOX_PLUGIN ? "plugin isolation"
@@ -262,6 +264,7 @@ void Server::saveConfig() {
     }
     j["ScanForPlugins"] = m_scanForPlugins;
     j["CrashReporting"] = m_crashReporting;
+    j["ClipboardSync"] = m_clipboardSync;
     j["SandboxMode"] = m_sandboxMode;
     j["SandboxLogAutoclean"] = m_sandboxLogAutoclean;
     j["ProcessingTraceTresholdMs"] = m_processingTraceTresholdMs;

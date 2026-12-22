@@ -22,12 +22,14 @@ class MainTab : public juce::Component {
     int getSandboxSelectedIndex() { return m_sandboxMode.getSelectedItemIndex(); }
     String getBindAddressText() { return m_bindAddressText.getText(); }
     String getAllowedHostsText() { return m_allowedHostsText.getText(); }
+    bool getClipboardSync() { return m_clipboardSync.getToggleState(); }
 
   private:
     Label m_nameLabel, m_idLabel, m_sandboxLabel, m_idTextLabel, m_bindAddressLabel,
-        m_allowedHostsLabel;
+        m_allowedHostsLabel, m_clipboardSyncLabel;
     TextEditor m_nameText, m_bindAddressText, m_allowedHostsText;
     ComboBox m_sandboxMode;
+    ToggleButton m_clipboardSync;
 };
 
 }  // namespace e47

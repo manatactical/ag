@@ -428,7 +428,7 @@ void Worker::handleMessage(std::shared_ptr<Message<EditPlugin>> msg) {
             m_activeEditorIdx = idx;
             if (srv->getScreenLocalMode()) {
                 runOnMsgThreadAsync([this] { getApp()->addKeyListener(getThreadId(), m_keyWatcher.get()); });
-            } else if (!srv->getScreenCapturingOff()) {
+            } else if (!srv->getScreenCapturingOff() && srv->getClipboardSync()) {
                 m_clipboardTracker->start();
             }
         }

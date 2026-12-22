@@ -107,10 +107,12 @@ class Server : public Thread, public LogTag {
     void setSandboxMode(SandboxMode m) { m_sandboxMode = m; }
     bool getCrashReporting() const { return m_crashReporting; }
     void setCrashReporting(bool b) { m_crashReporting = b; }
+    bool getClipboardSync() const { return m_clipboardSync; }
+    void setClipboardSync(bool b) { m_clipboardSync = b; }
 
     MainSettings getMainSettings()
     {
-        return { m_name, m_id, m_sandboxMode, m_bindAddress, getAllowedHosts() };
+        return { m_name, m_id, m_sandboxMode, m_bindAddress, getAllowedHosts(), m_clipboardSync };
     }
 
     FormatSettings getFormatSettings()
@@ -233,6 +235,7 @@ class Server : public Thread, public LogTag {
     bool m_vstNoStandardFolders;
     bool m_scanForPlugins = true;
     bool m_crashReporting = true;
+    bool m_clipboardSync = true;
     SandboxMode m_sandboxMode = SANDBOX_CHAIN, m_sandboxModeRuntime = SANDBOX_NONE;
     bool m_sandboxLogAutoclean = true;
     double m_processingTraceTresholdMs = 0.0;

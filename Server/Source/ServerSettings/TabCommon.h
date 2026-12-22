@@ -62,6 +62,7 @@ struct MainSettings {
     int mode;
     const String& bindAddress;
     StringArray allowedHosts;
+    bool clipboardSync;
 };
 
 struct FormatSettings {

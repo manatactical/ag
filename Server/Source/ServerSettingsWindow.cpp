@@ -144,6 +144,7 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
 
             srv2->setBindAddress(m_mainTab.getBindAddressText());
             srv2->setAllowedHosts(StringArray::fromTokens(m_mainTab.getAllowedHostsText(), ",", ""));
+            srv2->setClipboardSync(m_mainTab.getClipboardSync());
 
             // startup servers
             auto ranges = StringArray::fromTokens(m_startupTab.getIdText(), ",", "");

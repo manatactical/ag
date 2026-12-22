@@ -58,6 +58,7 @@ class ServerConfigTest : UnitTest {
                         {"ExcludePlugins", {"some plugin"}},
                         {"ScanForPlugins", false},
                         {"CrashReporting", false},
+                        {"ClipboardSync", false},
                         {"SandboxMode", Server::SANDBOX_PLUGIN},
                         {"SandboxLogAutoclean", false},
                         {"ProcessingTraceTresholdMs", 7.0},
