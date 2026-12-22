@@ -650,28 +650,27 @@ bool Server::scanPlugin(const String& id, const String& format, int srvId, bool 
 
     logln("starting scan...");
 
-    int retries = 4;
+    const int attempts = 2;
     bool success = false;
     String name;
 
-    do {
+    for (int attempt = 1; attempt <= attempts && !success; attempt++) {
         PluginDirectoryScanner scanner(newlist, *fmt, {}, true, crashFile);
         scanner.setFilesOrIdentifiersToScan({id});
         scanner.scanNextFile(true, name);
 
         if (scanner.getFailedFiles().isEmpty()) {
             success = true;
-        } else {
-            if (retries == 0) {
-                for (auto& f : scanner.getFailedFiles()) {
-                    plist.addToBlacklist(f);
-                }
-            }
+        } else if (attempt < attempts) {
             Thread::sleep(1000);
+        } else {
+            for (auto& f : scanner.getFailedFiles()) {
+                plist.addToBlacklist(f);
+            }
         }
-    } while (!success && retries-- > 0);
+    }
 
-    logln("...ok");
+    logln((success ? "...ok" : "...failed"));
 
     String pipeName = "audiogridderscan." + String(srvId);
     NamedPipe pipe;

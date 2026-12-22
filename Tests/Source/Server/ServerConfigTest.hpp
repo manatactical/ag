@@ -110,6 +110,23 @@ class ServerConfigTest : UnitTest {
             expectLessThan((int)path("999").getNumBytesAsUTF8(), 104);
         }
 
+        beginTest("a plugin that does not load fails the scan and gets blacklisted");
+        {
+            File cache(Defaults::getConfigFileName(Defaults::ConfigPluginCache, {{"id", "999"}}));
+            File layouts(Defaults::getConfigFileName(Defaults::PluginLayouts, {{"id", "999"}}));
+            cache.getParentDirectory().createDirectory();
+
+            expect(!Server::scanPlugin("/nonexistent/broken.vst3", "VST3", 999));
+
+            KnownPluginList plist;
+            json playouts;
+            Server::loadKnownPluginList(plist, playouts, 999);
+            expect(plist.getBlacklistedFiles().contains("/nonexistent/broken.vst3"));
+
+            cache.deleteFile();
+            layouts.deleteFile();
+        }
+
         beginTest("allowed hosts");
         {
             StringArray allowed = {"192.168.1.*", "10.0.0.2", "fe80::1"};
