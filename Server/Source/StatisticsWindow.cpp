@@ -67,7 +67,7 @@ StatisticsWindow::StatisticsWindow(App* app)
     m_components.push_back(std::move(line));
 
     if (m_sandboxing) {
-        addLabel("Sanboxes:", getLabelBounds(row));
+        addLabel("Sandboxes:", getLabelBounds(row));
         m_totalWorkers.setBounds(getFieldBounds(row));
         m_totalWorkers.setJustificationType(Justification::right);
         addChildAndSetID(&m_totalWorkers, "totalworkers");
