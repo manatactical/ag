@@ -259,28 +259,22 @@ void keyEventInternal(WORD vk, uint64_t flags, bool keyDown, void* nativeHandle)
     }
 }
 
-// x/y are logical desktop coordinates. MOUSEEVENTF_ABSOLUTE maps 0..65535 onto the primary monitor, so the ratio to
-// the (equally logical) display size is independent of the DPI.
+// x/y are logical desktop coordinates. MOUSEEVENTF_ABSOLUTE with MOUSEEVENTF_VIRTUALDESK maps 0..65535 onto all
+// monitors together, in physical pixels.
 inline POINT getScaledPoint(float x, float y) {
     traceScope();
-    if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-        long lx = lroundf(x * 65535.0f / (float)disp->totalArea.getWidth());
-        long ly = lroundf(y * 65535.0f / (float)disp->totalArea.getHeight());
-        return {lx, ly};
-    } else {
-        return {lroundf(x), lroundf(y)};
-    }
+    auto pos = Desktop::getInstance().getDisplays().logicalToPhysical(Point<float>(x, y));
+    auto width = jmax(2, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    auto height = jmax(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    long lx = lroundf((pos.x - (float)GetSystemMetrics(SM_XVIRTUALSCREEN)) * 65535.0f / (float)(width - 1));
+    long ly = lroundf((pos.y - (float)GetSystemMetrics(SM_YVIRTUALSCREEN)) * 65535.0f / (float)(height - 1));
+    return {lx, ly};
 }
 
 inline DWORD getMouseFlags(MouseEvType t) {
-    DWORD flags = MOUSEEVENTF_ABSOLUTE;
+    // without MOUSEEVENTF_MOVE the position is ignored and a click lands where the cursor is
+    DWORD flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
     switch (t) {
-        case MouseEvType::LEFT_DRAG:
-        case MouseEvType::RIGHT_DRAG:
-        case MouseEvType::OTHER_DRAG:
-        case MouseEvType::MOVE:
-            flags |= MOUSEEVENTF_MOVE;
-            break;
         case MouseEvType::LEFT_UP:
             flags |= MOUSEEVENTF_LEFTUP;
             break;
