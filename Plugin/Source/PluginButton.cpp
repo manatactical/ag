@@ -102,8 +102,9 @@ void PluginButton::paintButton(Graphics& g, bool shouldDrawButtonAsHighlighted, 
 }
 
 void PluginButton::clicked(const ModifierKeys& modifiers) {
-    auto area = getAreaType();
-    if (m_listener != nullptr && (m_enabled || area == PluginButton::DELETE)) {
+    auto area = getActivationArea(modifiers, getAreaType());
+    // the context menu of a disabled button still offers to delete it
+    if (m_listener != nullptr && (m_enabled || area == PluginButton::DELETE || modifiers.isRightButtonDown())) {
         m_listener->buttonClicked(this, modifiers, area);
     }
 }
@@ -143,6 +144,67 @@ void PluginButton::mouseUp(const MouseEvent& event) {
 void PluginButton::mouseMove(const MouseEvent& event) {
     m_lastMousePosition = event.getPosition();
     Button::mouseMove(event);
+}
+
+bool PluginButton::keyPressed(const KeyPress& key) {
+    if (key == KeyPress(KeyPress::F10Key, ModifierKeys::shiftModifier, 0)) {
+        showContextMenu();
+        return true;
+    }
+    return TextButton::keyPressed(key);
+}
+
+void PluginButton::showContextMenu() {
+    if (m_listener != nullptr && m_withExtraButtons) {
+        m_listener->buttonClicked(this, ModifierKeys(ModifierKeys::rightButtonModifier), PluginButton::MAIN);
+    }
+}
+
+String PluginButton::getAccessibleName() const {
+    if (getTitle().isNotEmpty()) {
+        return getTitle();
+    }
+    // the editor marks failed slots with "! " and bypassed ones with "( )"
+    auto name = getButtonText();
+    bool failed = name.startsWith("! ");
+    if (failed) {
+        name = name.substring(2);
+    }
+    bool bypassed = name.startsWith("( ") && name.endsWith(" )");
+    if (bypassed) {
+        name = name.substring(2, name.length() - 2);
+    }
+    if (failed) {
+        name << ", failed";
+    }
+    if (bypassed) {
+        name << ", bypassed";
+    }
+    if (m_active) {
+        name << ", open";
+    }
+    if (!m_enabled) {
+        name << ", not connected";
+    }
+    return name;
+}
+
+std::unique_ptr<AccessibilityHandler> PluginButton::createAccessibilityHandler() {
+    struct Handler : AccessibilityHandler {
+        PluginButton& button;
+
+        Handler(PluginButton& b, AccessibilityActions actions)
+            : AccessibilityHandler(b, AccessibilityRole::button, std::move(actions)), button(b) {}
+
+        String getTitle() const override { return button.getAccessibleName(); }
+        String getHelp() const override { return button.getTooltip(); }
+    };
+
+    auto actions = AccessibilityActions().addAction(AccessibilityActionType::press, [this] { triggerClick(); });
+    if (m_withExtraButtons) {
+        actions.addAction(AccessibilityActionType::showMenu, [this] { showContextMenu(); });
+    }
+    return std::make_unique<Handler>(*this, std::move(actions));
 }
 
 PluginButton::AreaType PluginButton::getAreaType() const {

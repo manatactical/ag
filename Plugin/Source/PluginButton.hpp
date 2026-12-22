@@ -32,8 +32,20 @@ class PluginButton : public TextButton {
 
     void mouseUp(const MouseEvent& event) override;
     void mouseMove(const MouseEvent& event) override;
+    bool keyPressed(const KeyPress& key) override;
 
     AreaType getAreaType() const;
+
+    // Without a mouse the last mouse position means nothing, so it is always the main action
+    static AreaType getActivationArea(const ModifierKeys& modifiers, AreaType areaAtMouse) {
+        return modifiers.isAnyMouseButtonDown() ? areaAtMouse : MAIN;
+    }
+
+    // asks the listener for the context menu, for the keyboard and assistive technology
+    void showContextMenu();
+
+    String getAccessibleName() const;
+    std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override;
 
     void setEnabled(bool b) {
         m_enabled = b;

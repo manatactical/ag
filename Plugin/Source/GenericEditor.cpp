@@ -75,10 +75,12 @@ void GenericEditor::resized() {
                 c->addMouseListener(tracker.get(), true);
                 m_gestureTrackers.add(std::move(tracker));
 
+                c->setTitle(param.name);
                 addAndMakeVisible(c.get());
                 m_components.add(std::move(c));
             } else {
                 auto c = std::make_unique<Slider>(Slider::LinearHorizontal, Slider::TextBoxRight);
+                c->setTitle(param.name);
                 c->setTextValueSuffix(param.label);
                 c->setNormalisableRange(param.range);
                 if (param.isBoolean) {

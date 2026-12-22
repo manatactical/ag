@@ -35,6 +35,7 @@
 #include "Plugin/MdnsTest.hpp"
 #include "Plugin/ServerInfoTest.hpp"
 #include "Plugin/ServerListTest.hpp"
+#include "Plugin/PluginButtonTest.hpp"
 #include "Plugin/MetricsTest.hpp"
 #endif
 

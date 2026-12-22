@@ -166,6 +166,8 @@ class PluginSearchWindow : public TopLevelWindow, public KeyListener, public Log
             }
         }
 
+        String getAccessibilityName() override { return m_name; }
+
       private:
         String m_name;
         std::function<void()> m_onOpenClose;
@@ -248,6 +250,7 @@ class PluginSearchWindow : public TopLevelWindow, public KeyListener, public Log
         }
 
         String getName() { return m_plugin.getName(); }
+        String getAccessibilityName() override { return getName(); }
 
       private:
         ServerPlugin m_plugin;
@@ -276,6 +279,7 @@ class PluginSearchWindow : public TopLevelWindow, public KeyListener, public Log
         }
 
         void itemClicked(const MouseEvent&) override { itemClicked(); }
+        String getAccessibilityName() override { return m_layout; }
 
         void itemClicked() {
             if (m_onClick) {

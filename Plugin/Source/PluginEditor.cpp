@@ -22,12 +22,16 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     logln("creating editor");
 
     addAndMakeVisible(m_srvIcon);
+    m_srvIcon.setTitle("Server menu");
+    m_srvIcon.onPress = [this] { showServerMenu(); };
     m_srvIcon.setImage(ImageCache::getFromMemory(Images::server_png, Images::server_pngSize));
     m_srvIcon.setAlpha(0.5);
     m_srvIcon.setBounds(5, 5, 20, 20);
     m_srvIcon.addMouseListener(this, true);
 
     addAndMakeVisible(m_settingsIcon);
+    m_settingsIcon.setTitle("Settings menu");
+    m_settingsIcon.onPress = [this] { showSettingsMenu(); };
     m_settingsIcon.setImage(ImageCache::getFromMemory(Images::settings_png, Images::settings_pngSize));
     m_settingsIcon.setAlpha(0.5);
     m_settingsIcon.setBounds(175, 5, 20, 20);
@@ -62,12 +66,14 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     m_versionLabel.setAlpha(0.4f);
 
     addAndMakeVisible(m_cpuIcon);
+    m_cpuIcon.setTitle("Server CPU load");
     m_cpuIcon.setImage(ImageCache::getFromMemory(Images::cpu_png, Images::cpu_pngSize));
     m_cpuIcon.setBounds(200 - 45, 89, 16, 16);
     m_cpuIcon.setAlpha(0.6f);
 
     addAndMakeVisible(m_newPluginButton);
     m_newPluginButton.setButtonText("+");
+    m_newPluginButton.setTitle("Add plugin");
     m_newPluginButton.setOnClickWithModListener(this);
 
     addAndMakeVisible(m_cpuLabel);
@@ -77,6 +83,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
 
     addChildComponent(m_pluginScreen);
     m_pluginScreen.setWantsKeyboardFocus(true);
+    m_pluginScreen.setTitle("Plugin screen");
     resetPluginScreen();
     m_pluginScreen.setVisible(false);
 
@@ -87,6 +94,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     m_genericEditorView.setVisible(false);
 
     m_toolsButtonFullscreen.setButtonText("fs");
+    m_toolsButtonFullscreen.setTitle("Capture the full screen");
     m_toolsButtonFullscreen.setBounds(201, 1, 1, 1);
     m_toolsButtonFullscreen.setColour(ComboBox::outlineColourId, Colour(Defaults::BUTTON_COLOR));
     m_toolsButtonFullscreen.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight |
@@ -95,6 +103,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonFullscreen);
 
     m_toolsButtonPlus.setButtonText("+");
+    m_toolsButtonPlus.setTitle("Enlarge the captured screen area");
     m_toolsButtonPlus.setBounds(201, 1, 1, 1);
     m_toolsButtonPlus.setColour(ComboBox::outlineColourId, Colour(Defaults::BUTTON_COLOR));
     m_toolsButtonPlus.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
@@ -103,6 +112,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonPlus);
 
     m_toolsButtonMinus.setButtonText("-");
+    m_toolsButtonMinus.setTitle("Shrink the captured screen area");
     m_toolsButtonMinus.setBounds(201, 1, 1, 1);
     m_toolsButtonMinus.setColour(ComboBox::outlineColourId, Colour(Defaults::BUTTON_COLOR));
     m_toolsButtonMinus.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
@@ -111,6 +121,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonMinus);
 
     m_toolsButtonA.setButtonText("A");
+    m_toolsButtonA.setTitle("Plugin settings A");
     m_toolsButtonA.setBounds(201, 1, 1, 1);
     m_toolsButtonA.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
                                      Button::ConnectedOnBottom);
@@ -118,6 +129,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonA);
 
     m_toolsButtonB.setButtonText("B");
+    m_toolsButtonB.setTitle("Plugin settings B");
     m_toolsButtonB.setBounds(201, 1, 1, 1);
     m_toolsButtonB.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
                                      Button::ConnectedOnBottom);
@@ -125,6 +137,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonB);
 
     m_toolsButtonOnOff.setButtonText("onoff");
+    m_toolsButtonOnOff.setTitle("Process this channel");
     m_toolsButtonOnOff.setBounds(201, 1, 1, 1);
     m_toolsButtonOnOff.setColour(ComboBox::outlineColourId, Colour(Defaults::BUTTON_COLOR));
     m_toolsButtonOnOff.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
@@ -133,6 +146,7 @@ PluginEditor::PluginEditor(PluginProcessor& p)
     addAndMakeVisible(&m_toolsButtonOnOff);
 
     m_toolsButtonChannel.setButtonText("Channel");
+    m_toolsButtonChannel.setTitle("Select the channel");
     m_toolsButtonChannel.setBounds(201, 1, 1, 1);
     m_toolsButtonChannel.setColour(ComboBox::outlineColourId, Colour(Defaults::BUTTON_COLOR));
     m_toolsButtonChannel.setConnectedEdges(Button::ConnectedOnLeft | Button::ConnectedOnRight | Button::ConnectedOnTop |
@@ -445,7 +459,8 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                 resized();
             }
         };
-        if (modifiers.isLeftButtonDown()) {
+        // keyboard and accessibility activation come without a mouse button and are the main action
+        if (!modifiers.isAnyMouseButtonDown() || modifiers.isLeftButtonDown()) {
             switch (area) {
                 case PluginButton::MAIN: {
                     if (failed) {
@@ -485,7 +500,25 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                 default:
                     break;
             }
-        } else if (!failed) {
+        } else {
+            bool usable = !failed && static_cast<PluginButton*>(button)->isEnabled();
+            Component::SafePointer<Button> safeButton(button);
+            // same code path as the symbols on the button
+            auto addAreaItem = [this, safeButton](PopupMenu& menu, const String& name, PluginButton::AreaType a) {
+                menu.addItem(name, [this, safeButton, a] {
+                    if (safeButton != nullptr) {
+                        buttonClicked(safeButton.getComponent(), ModifierKeys(ModifierKeys::leftButtonModifier), a);
+                    }
+                });
+            };
+            // a failed or disconnected slot has no presets and parameters
+            if (!usable) {
+                PopupMenu m;
+                addAreaItem(m, "Delete", PluginButton::DELETE);
+                m.showAt(button);
+                return;
+            }
+
             auto& loadedPlug = m_processor.getLoadedPlugin(idx);
             auto& params = loadedPlug.getActiveParams();
             int channel = loadedPlug.activeChannel;
@@ -556,6 +589,9 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                 });
             }
             m.addSubMenu("Automation", mParams);
+            m.addSeparator();
+            addAreaItem(m, m_processor.isBypassed(idx) ? "Unbypass" : "Bypass", PluginButton::BYPASS);
+            addAreaItem(m, "Delete", PluginButton::DELETE);
             m.showAt(button);
         }
     }

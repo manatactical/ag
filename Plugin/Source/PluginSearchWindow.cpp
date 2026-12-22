@@ -27,6 +27,8 @@ PluginSearchWindow::PluginSearchWindow(float x, float y, PluginProcessor& p)
 
     m_search.setBounds(5, 5, totalWidth - 10, 25);
     m_search.setWantsKeyboardFocus(true);
+    m_search.setTitle("Search plugins");
+    m_tree.setTitle("Plugins");
     m_search.addKeyListener(this);
     m_search.onTextChange = [this] {
         updateTree(m_search.getText());

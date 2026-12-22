@@ -67,6 +67,7 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
                            ? loadedPluginsOk ? Colour(Defaults::PLUGIN_OK_COLOR)
                                              : Colour(Defaults::PLUGIN_NOTLOADED_COLOR)
                            : Colour(Defaults::PLUGIN_NOTCONNECTED_COLOR);
+            setTitle(connected ? loadedPluginsOk ? "ok" : "not loaded" : "not connected");
             if (col != m_col) {
                 m_col = col;
                 repaint();

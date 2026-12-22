@@ -62,7 +62,19 @@ class PluginEditor : public AudioProcessorEditor,
     std::atomic_bool m_wantsScreenUpdates{false};
     GenericEditor m_genericEditor;
     Viewport m_genericEditorView;
-    ImageComponent m_srvIcon, m_settingsIcon, m_cpuIcon;
+    // the clicks are handled by mouseUp() of the editor, this makes the icons buttons for assistive technology
+    struct IconButton : ImageComponent {
+        std::function<void()> onPress;
+
+        std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
+            return std::make_unique<AccessibilityHandler>(
+                *this, AccessibilityRole::button,
+                AccessibilityActions().addAction(AccessibilityActionType::press, [this] { onPress(); }));
+        }
+    };
+
+    IconButton m_srvIcon, m_settingsIcon;
+    ImageComponent m_cpuIcon;
     Label m_srvLabel, m_versionLabel, m_cpuLabel;
     ImageComponent m_logo;
     TooltipWindow m_tooltipWindow;

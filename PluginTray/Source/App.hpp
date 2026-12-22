@@ -48,6 +48,8 @@ class App : public JUCEApplication, public LogTag {
         Tray(App* app) : m_app(app) {
             setIconImage(ImageCache::getFromMemory(Images::wintray_png, Images::wintray_pngSize),
                          ImageCache::getFromMemory(Images::tray_png, Images::tray_pngSize));
+            setTitle("AudioGridder");
+            setIconTooltip("AudioGridder");
 #ifdef JUCE_MAC
             setMacMainMenu(this);
 #endif
