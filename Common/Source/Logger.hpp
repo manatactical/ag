@@ -51,11 +51,15 @@ class Logger : public Thread {
     std::condition_variable m_cv;
     std::mutex m_outMtx;  // several threads write when logging directly
 
+    // a full file is renamed to *_old.log, so the latest lines are never thrown away
+    int64 m_maxFileSize = 20 * 1024 * 1024;
+    int64 m_fileSize = 0;
+
     bool m_logToErr = false;
     bool m_debugger = false;
 
     void logToQueue(String msg);
-    void logMsg(const String& msg);
+    void logMsg(const String& msg, bool flush);
 
     static std::shared_ptr<Logger> m_inst;
     static std::mutex m_instMtx;
@@ -64,6 +68,8 @@ class Logger : public Thread {
     static size_t m_instRefCount;
 
     static std::atomic_bool m_enabled;
+
+    friend class LoggerTest;
 };
 
 class LogTag {

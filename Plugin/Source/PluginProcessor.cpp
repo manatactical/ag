@@ -1314,7 +1314,8 @@ void PluginProcessor::autoRetry() {
             }
 
             if (reconnect) {
-                logln("auto retry, " << (3 - ++m_autoReconnects) << " attempts left");
+                m_autoReconnects++;
+                logln("auto retry, " << (3 - m_autoReconnects) << " attempts left");
                 m_client->reconnect();
             }
         }

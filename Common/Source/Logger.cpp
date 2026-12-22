@@ -69,9 +69,12 @@ void Logger::run() {
         }
         while (m_msgQ[idx].size() > 0) {
             auto& msg = m_msgQ[idx].front();
-            logMsg(msg);
+            logMsg(msg, false);
             m_msgQ[idx].pop();
         }
+        // one flush per batch, the lines of a batch are all a crash can lose
+        std::lock_guard<std::mutex> lock(m_outMtx);
+        m_outstream.flush();
     }
 }
 
@@ -80,7 +83,7 @@ void Logger::log(String msg) {
         auto inst = getInstance();
         if (nullptr != inst) {
             if (inst->m_logDirectly) {
-                inst->logMsg(msg);
+                inst->logMsg(msg, true);
             } else {
                 inst->logToQueue(std::move(msg));
             }
@@ -88,10 +91,22 @@ void Logger::log(String msg) {
     }
 }
 
-void Logger::logMsg(const String& msg) {
+void Logger::logMsg(const String& msg, bool flush) {
     std::lock_guard<std::mutex> lock(m_outMtx);
     if (m_outstream.is_open()) {
-        m_outstream << msg.toStdString() << std::endl;
+        auto line = msg.toStdString();
+        m_outstream << line << '\n';
+        if (flush) {
+            m_outstream.flush();
+        }
+        // counted here, asking the stream for its position would flush it
+        m_fileSize += (int64)line.size() + 1;
+        if (m_fileSize >= m_maxFileSize) {
+            m_fileSize = 0;
+            m_outstream.close();
+            m_file.moveFileTo(m_file.getSiblingFile(m_file.getFileNameWithoutExtension() + "_old.log"));
+            m_outstream.open(m_file.getFullPathName().getCharPointer());
+        }
     }
     if (m_logToErr) {
 #ifdef JUCE_WINDOWS

@@ -396,11 +396,30 @@ class TimeTrace {
 
         void calcTotalMs() { total = durationTotal.update(); }
 
+        // -1 if a summary has been logged within the last second, otherwise the number of summaries left out since then
+        static int allowSummary(std::atomic<uint32>& last, std::atomic<int>& suppressed, uint32 now) {
+            auto prev = last.load();
+            if ((prev != 0 && now - prev < 1000) || !last.compare_exchange_strong(prev, now)) {
+                suppressed++;
+                return -1;
+            }
+            return suppressed.exchange(0);
+        }
+
         double summary(const LogTag* tag, const String& name, double treshold) {
             calcTotalMs();
             if (total > treshold) {
+                // shared by all audio threads of the process
+                static std::atomic<uint32> last{0};
+                static std::atomic<int> suppressed{0};
+                auto skipped = allowSummary(last, suppressed, Time::getMillisecondCounter());
+                if (skipped < 0) {
+                    return total;
+                }
+
                 setLogTagByRef(*tag);
-                logln(name << " took " << total << "ms (" << uuid.toDashedString() << ")");
+                logln(name << " took " << total << "ms (" << uuid.toDashedString() << "), " << skipped
+                           << " more slow blocks not logged before");
 
                 std::vector<double> groupLevel;
 

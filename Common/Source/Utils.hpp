@@ -23,23 +23,27 @@
 
 using namespace std::chrono_literals;
 
-#define logln(M)                                                                          \
-    do {                                                                                  \
-        String __msg, __str;                                                              \
-        __msg << M;                                                                       \
-        __str << "[" << getLogTagSource()->getLogTag() << "] " << __msg;                  \
-        Logger::log(__str);                                                               \
-        if (Tracer::isEnabled()) {                                                        \
-            Tracer::traceMessage(getLogTagSource(), __FILE__, __LINE__, __func__, __msg); \
-        }                                                                                 \
+#define logln(M)                                                                              \
+    do {                                                                                      \
+        if (Logger::isEnabled() || Tracer::isEnabled()) {                                     \
+            String __msg, __str;                                                              \
+            __msg << M;                                                                       \
+            __str << "[" << getLogTagSource()->getLogTag() << "] " << __msg;                  \
+            Logger::log(__str);                                                               \
+            if (Tracer::isEnabled()) {                                                        \
+                Tracer::traceMessage(getLogTagSource(), __FILE__, __LINE__, __func__, __msg); \
+            }                                                                                 \
+        }                                                                                     \
     } while (0)
 
-#define loglnNoTrace(M)                                                  \
-    do {                                                                 \
-        String __msg, __str;                                             \
-        __msg << M;                                                      \
-        __str << "[" << getLogTagSource()->getLogTag() << "] " << __msg; \
-        Logger::log(__str);                                              \
+#define loglnNoTrace(M)                                                      \
+    do {                                                                     \
+        if (Logger::isEnabled()) {                                           \
+            String __msg, __str;                                             \
+            __msg << M;                                                      \
+            __str << "[" << getLogTagSource()->getLogTag() << "] " << __msg; \
+            Logger::log(__str);                                              \
+        }                                                                    \
     } while (0)
 
 #define setLogTagStatic(t)  \

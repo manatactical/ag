@@ -29,6 +29,7 @@
 #include "Common/AudioRingBufferTest.hpp"
 #include "Common/ChannelMapperTest.hpp"
 #include "Common/SpscQueueTest.hpp"
+#include "Common/LoggerTest.hpp"
 #include "Plugin/KeyAndMouseTest.hpp"
 #include "Plugin/ImageReaderTest.hpp"
 #include "Plugin/MdnsTest.hpp"

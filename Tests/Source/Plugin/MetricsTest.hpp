@@ -40,6 +40,17 @@ class MetricsTest : UnitTest {
         expectEquals(hist.max, 5.0);
         expectEquals(hist.avg, 3.0);
 
+        beginTest("slow block summaries are limited to one per second");
+        {
+            std::atomic<uint32> last{0};
+            std::atomic<int> suppressed{0};
+            expectEquals(TimeTrace::TraceContext::allowSummary(last, suppressed, 5000), 0);
+            expectEquals(TimeTrace::TraceContext::allowSummary(last, suppressed, 5001), -1);
+            expectEquals(TimeTrace::TraceContext::allowSummary(last, suppressed, 5999), -1);
+            expectEquals(TimeTrace::TraceContext::allowSummary(last, suppressed, 6000), 2);
+            expectEquals(TimeTrace::TraceContext::allowSummary(last, suppressed, 7000), 0);
+        }
+
         beginTest("overflow keeps the latest times");
         TimeStatistic small;
         for (int i = 0; i < 20000; i++) {
