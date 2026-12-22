@@ -1167,7 +1167,8 @@ json Processor::getParameters() {
                     for (auto& val : param->getAllValueStrings()) {
                         jparam["allValues"].push_back(val.toStdString());
                     }
-                    if (jparam["allValues"].size() == 0 && param->isDiscrete() && param->getNumSteps() > 1 && param->getNumSteps() < 64) {
+                    if (jparam["allValues"].size() == 0 && param->isDiscrete() && param->getNumSteps() > 1 &&
+                        param->getNumSteps() < 64) {
                         // try filling values manually
                         float step = 1.0f / (param->getNumSteps() - 1);
                         for (int i = 0; i < param->getNumSteps(); i++) {

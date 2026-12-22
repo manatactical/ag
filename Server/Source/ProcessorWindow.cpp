@@ -125,8 +125,8 @@ void ProcessorWindow::updateScreenCaptureArea() {
                 } else {
                     if (auto onErr = getApp()->getWorkerErrorCallback(m_tid)) {
                         onErr(
-                            "Screen capturing failed: The plugin window must be fully visible to be captured! Move it fully "
-                            "onto the server's screen, or switch the capture mode in Settings.");
+                            "Screen capturing failed: The plugin window must be fully visible to be captured! "
+                            "Move it fully onto the server's screen, or switch the capture mode in Settings.");
                     }
                     logln("error: can't resume capturing when plugin window not fully visible");
                 }
@@ -168,8 +168,8 @@ void ProcessorWindow::startCapturing() {
                     } else {
                         if (auto onErr = getApp()->getWorkerErrorCallback(m_tid)) {
                             onErr(
-                                "Screen capturing failed: The plugin window must be fully visible to be captured! Move it fully "
-                                "onto the server's screen, or switch the capture mode in Settings.");
+                                "Screen capturing failed: The plugin window must be fully visible to be captured! "
+                                "Move it fully onto the server's screen, or switch the capture mode in Settings.");
                         }
                         logln("error: can't start capturing when plugin window not fully visible");
                     }
