@@ -165,8 +165,8 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
 
     if (m_activeServerFromCfg.isNotEmpty()) {
         m_client->setServer(m_activeServerFromCfg);
-    } else if (m_activeServerLegacyFromCfg > -1 && m_activeServerLegacyFromCfg < m_servers.size()) {
-        m_client->setServer(m_servers[m_activeServerLegacyFromCfg]);
+    } else if (m_activeServerLegacyFromCfg > -1 && m_activeServerLegacyFromCfg < getServers().size()) {
+        m_client->setServer(getServers()[m_activeServerLegacyFromCfg]);
     }
 
 #if !JucePlugin_IsSynth && !JucePlugin_IsMidiEffect
@@ -245,16 +245,19 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
 
     m_bufferSizeByPlugin = jsonGetValue(j, "BufferSettingByPlugin", m_bufferSizeByPlugin);
     m_numberOfBuffersDefault = jsonGetValue(j, "NumberOfBuffersDefault", m_client->NUM_OF_BUFFERS.load());
-    m_customBlockSizeDefault = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+    // older versions read the default back from "CustomBlockSize"
+    m_customBlockSizeDefault =
+        jsonGetValue(j, "CustomBlockSizeDefault", jsonGetValue(j, "CustomBlockSize", m_customBlockSize));
     m_fixedOutboundBufferDefault =
         jsonGetValue(j, "FixedOutboundBufferDefault", m_client->FIXED_OUTBOUND_BUFFER.load());
 
+    {
+        // updates come from other instances, which might have added or removed a server
+        std::lock_guard<std::mutex> lock(m_serversMtx);
+        m_servers = mergeServers(j, m_servers);
+    }
+
     if (!isUpdate) {
-        if (jsonHasValue(j, "Servers")) {
-            for (auto& srv : j["Servers"]) {
-                m_servers.add(srv.get<std::string>());
-            }
-        }
         m_activeServerFromCfg = jsonGetValue(j, "LastServer", m_activeServerFromCfg);
         m_activeServerLegacyFromCfg = jsonGetValue(j, "Last", m_activeServerLegacyFromCfg);
         m_client->NUM_OF_BUFFERS = m_bufferSizeByPlugin
@@ -312,8 +315,36 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
     }
 }
 
-void PluginProcessor::saveConfig(int numOfBuffers, bool saveBufferDefaults) {
+StringArray PluginProcessor::mergeServers(const json& cfg, const StringArray& fallback, const String& add,
+                                          const String& remove) {
+    StringArray servers;
+    auto it = cfg.is_object() ? cfg.find("Servers") : cfg.end();
+    if (it != cfg.end() && it->is_array()) {
+        for (auto& srv : *it) {
+            if (srv.is_string()) {
+                servers.addIfNotAlreadyThere(String(srv.get<std::string>()));
+            }
+        }
+    } else {
+        servers = fallback;
+    }
+    if (add.isNotEmpty()) {
+        servers.addIfNotAlreadyThere(add);
+    }
+    if (remove.isNotEmpty()) {
+        servers.removeString(remove);
+    }
+    return servers;
+}
+
+void PluginProcessor::saveConfig(int numOfBuffers, bool saveBufferDefaults, const String& addedServer,
+                                 const String& removedServer) {
     traceScope();
+
+    // All instances share the file, so its server list is the current one. Only an explicit add or remove changes it.
+    std::lock_guard<std::mutex> lock(m_serversMtx);
+    m_servers = mergeServers(configParseFile(Defaults::getConfigFileName(Defaults::ConfigPlugin)), m_servers,
+                             addedServer, removedServer);
 
     auto jservers = json::array();
     for (auto& srv : m_servers) {
@@ -1102,8 +1133,9 @@ bool PluginProcessor::setState(const json& j) {
     }
 
     String requestedServer = activeServerStr;
-    if (requestedServer.isEmpty() && activeServer > -1 && activeServer < m_servers.size()) {
-        requestedServer = m_servers[activeServer];
+    auto servers = getServers();
+    if (requestedServer.isEmpty() && activeServer > -1 && activeServer < servers.size()) {
+        requestedServer = servers[activeServer];
     }
 
     if (m_loadedPluginsOk && m_client->isReadyLockFree() && !m_client->isReconnectPending() &&
@@ -1956,12 +1988,8 @@ void PluginProcessor::waitForChain() {
 
 void PluginProcessor::delServer(const String& s) {
     traceScope();
-    if (m_servers.contains(s)) {
-        logln("deleting server " << s);
-        m_servers.removeString(s);
-    } else {
-        logln("can't delete server " << s << ": not found");
-    }
+    logln("deleting server " << s);
+    saveConfig(-1, false, {}, s);
 }
 
 void PluginProcessor::increaseSCArea() {

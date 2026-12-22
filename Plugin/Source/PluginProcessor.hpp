@@ -121,7 +121,12 @@ class PluginProcessor : public AudioProcessor,
 
     void loadConfig();
     void loadConfig(const json& j, bool isUpdate = false);
-    void saveConfig(int numOfBuffers = -1, bool saveBufferDefaults = false);
+    void saveConfig(int numOfBuffers = -1, bool saveBufferDefaults = false, const String& addedServer = {},
+                    const String& removedServer = {});
+
+    // the server list of the config, or the fallback if there is none, with one server added or removed
+    static StringArray mergeServers(const json& cfg, const StringArray& fallback, const String& add = {},
+                                    const String& remove = {});
 
     Client& getClient() { return *m_client; }
     std::vector<ServerPlugin> getPlugins(const String& type) const;
@@ -381,8 +386,11 @@ class PluginProcessor : public AudioProcessor,
     Array<ServerPlugin> getRecents();
     void updateRecents(const ServerPlugin& plugin);
 
-    auto& getServers() const { return m_servers; }
-    void addServer(const String& s) { m_servers.add(s); }
+    StringArray getServers() const {
+        std::lock_guard<std::mutex> lock(m_serversMtx);
+        return m_servers;
+    }
+    void addServer(const String& s) { saveConfig(-1, false, s); }
     void delServer(const String& s);
     String getActiveServerHost() const { return m_client->getServer().getHostAndID(); }
     String getActiveServerName() const;
@@ -558,9 +566,10 @@ class PluginProcessor : public AudioProcessor,
     int m_lastActivePlugin = -1;
     uint32 m_syncCount = 0;
     bool m_editAlways = true;
+    mutable std::mutex m_serversMtx;  // m_servers is used by the message and the client thread
     StringArray m_servers;
     String m_activeServerFromCfg;
-    int m_activeServerLegacyFromCfg;
+    int m_activeServerLegacyFromCfg = -1;
     String m_presetsDir;
     String m_defaultPreset;
     int m_customBlockSize = 0;
