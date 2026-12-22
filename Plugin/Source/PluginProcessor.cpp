@@ -112,7 +112,15 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
         int idx = 0;
         {
             std::lock_guard<std::mutex> lock(m_loadedPluginsSyncMtx);
+            bool resetLoadTimeouts = m_resetLoadTimeouts.exchange(false);
             for (auto& p : m_loadedPlugins) {
+                // the plugin is being removed, loading the rest would block the host
+                if (m_client->threadShouldExit()) {
+                    return;
+                }
+                if (resetLoadTimeouts) {
+                    p.loadTimeouts = 0;
+                }
                 addLoadedPlugin(idx++, p, automationParams);
             }
             // before m_loadedPluginsOk: an offline render continues right after it and must not lose automation values
@@ -186,6 +194,8 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
 
 PluginProcessor::~PluginProcessor() {
     traceScope();
+    // first, so that a running load loop stops and stopAsyncFunctors() does not wait for the whole chain
+    m_client->signalThreadShouldExit();
     stopAsyncFunctors();
     runOnMsgThreadSync([this] {
         stopTimer();
@@ -195,7 +205,6 @@ PluginProcessor::~PluginProcessor() {
     });
     m_tray.reset();
     logln("plugin shutdown: terminating client");
-    m_client->signalThreadShouldExit();
     m_client->close();
     waitForThreadAndLog(m_client.get(), m_client.get());
     m_client.reset();
@@ -652,6 +661,8 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
         return;
     }
 
+    m_inBypass = false;
+
     traceCtx->add("pb_bypass_chk");
 
     ScopedNoDenormals noDenormals;
@@ -704,25 +715,9 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     bool midiIsCurrentlyPlaying = false;
 
     if (transferMode == TM_WITH_MIDI) {
-        if (midiMessages.getNumEvents() > 0) {
-            for (auto ev : midiMessages) {
-                auto note = jmax(jmin(ev.getMessage().getNoteNumber(), 128), 0);
-                if (ev.getMessage().isNoteOn()) {
-                    m_activeMidiNotes[note] = true;
-                } else if (ev.getMessage().isNoteOff()) {
-                    m_activeMidiNotes[note] = false;
-                } else if (ev.getMessage().isAllNotesOff()) {
-                    memset(m_activeMidiNotes, 0, sizeof(m_activeMidiNotes));
-                }
-            }
-        }
-
-        for (bool noteIsActive : m_activeMidiNotes) {
-            if (noteIsActive) {
-                m_midiIsPlaying = true;
-                midiIsCurrentlyPlaying = true;
-                break;
-            }
+        if (updateActiveMidiNotes(midiMessages, m_activeMidiNotes)) {
+            m_midiIsPlaying = true;
+            midiIsCurrentlyPlaying = true;
         }
 
         transfer |= m_midiIsPlaying;
@@ -866,6 +861,23 @@ void PluginProcessor::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
     m_processingDurationLocal.update();
 }
 
+bool PluginProcessor::updateActiveMidiNotes(const MidiBuffer& midi, bool (&activeNotes)[128]) {
+    bool hasEvents = false;
+    for (auto ev : midi) {
+        hasEvents = true;
+        auto msg = ev.getMessage();
+        auto note = jlimit(0, 127, msg.getNoteNumber());
+        if (msg.isNoteOn()) {
+            activeNotes[note] = true;
+        } else if (msg.isNoteOff()) {
+            activeNotes[note] = false;
+        } else if (msg.isAllNotesOff()) {
+            memset(activeNotes, 0, sizeof(activeNotes));
+        }
+    }
+    return hasEvents || std::any_of(std::begin(activeNotes), std::end(activeNotes), [](bool active) { return active; });
+}
+
 template <typename T>
 void PluginProcessor::processBlockBypassedInternal(AudioBuffer<T>& buffer, AudioRingBuffer<T>& bypassBuffer) {
     traceScope();
@@ -901,6 +913,11 @@ void PluginProcessor::processBlockBypassedInternal(AudioBuffer<T>& buffer, Audio
             buffer.clear(i, 0, buffer.getNumSamples());
         }
         return;
+    }
+
+    if (!std::exchange(m_inBypass, true)) {
+        // what is left from the last bypass is old audio, the delay stays the same
+        bypassBuffer.clear();
     }
 
     bypassBuffer.process(buffer.getArrayOfWritePointers(), buffer.getNumSamples());
@@ -1051,11 +1068,16 @@ bool PluginProcessor::setState(const json& j) {
     String activeServerStr = jsonGetValue(j, "activeServerStr", String());
     int activeServer = jsonGetValue(j, "activeServer", -1);
 
+    // the server reads the channel mask only at the handshake
+    bool channelsChanged = false;
+
     if (jsonHasValue(j, "ActiveChannels")) {
+        auto oldChannels = m_activeChannels.toInt();
         suspendProcessing(true);
         m_activeChannels = jsonGetValue(j, "ActiveChannels", (uint64)3);
         m_channelMapper.createPluginMapping(m_activeChannels);
         suspendProcessing(false);
+        channelsChanged = m_activeChannels.toInt() != oldChannels;
     }
 
     if (jsonHasValue(j, "NumberOfBuffers") && m_bufferSizeByPlugin) {
@@ -1071,7 +1093,9 @@ bool PluginProcessor::setState(const json& j) {
         updateLatency();
     }
 
-    m_customBlockSize = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+    if (m_bufferSizeByPlugin) {
+        m_customBlockSize = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+    }
 
     String requestedServer = activeServerStr;
     if (requestedServer.isEmpty() && activeServer > -1 && activeServer < m_servers.size()) {
@@ -1079,7 +1103,7 @@ bool PluginProcessor::setState(const json& j) {
     }
 
     if (m_loadedPluginsOk && m_client->isReadyLockFree() && !m_client->isReconnectPending() &&
-        (requestedServer.isEmpty() || isActiveServer(ServerInfo(requestedServer)))) {
+        !channelsChanged && (requestedServer.isEmpty() || isActiveServer(ServerInfo(requestedServer)))) {
         std::vector<LoadedPlugin> next;
         if (jsonHasValue(j, "loadedPlugins")) {
             for (auto& plug : j["loadedPlugins"]) {
@@ -1112,7 +1136,7 @@ bool PluginProcessor::setState(const json& j) {
         if (requestedServer.isNotEmpty()) {
             m_client->setServer(requestedServer);
             m_client->reconnect();
-        } else if (m_client->isReadyLockFree()) {
+        } else if (channelsChanged || m_client->isReadyLockFree()) {
             m_client->reconnect();
         }
     }
@@ -2021,8 +2045,16 @@ void PluginProcessor::updateRecents(const ServerPlugin& plugin) {
 
 void PluginProcessor::setActiveServer(const ServerInfo& s) {
     traceScope();
+    m_resetLoadTimeouts = true;
     m_client->setServer(s);
     m_autoReconnects = 0;
+}
+
+void PluginProcessor::reconnectByUser() {
+    traceScope();
+    // a flag, the plugin list is locked while a chain loads
+    m_resetLoadTimeouts = true;
+    m_client->reconnect();
 }
 
 String PluginProcessor::getActiveServerName() const {
@@ -2100,7 +2132,7 @@ void PluginProcessor::TrayConnection::messageReceived(const MemoryBlock& message
     if (msg.type == PluginTrayMessage::CHANGE_SERVER) {
         auto serverInfo = jsonGetValue(msg.data, "serverInfo", String());
         if (serverInfo.isNotEmpty()) {
-            m_processor->getClient().setServer(ServerInfo(serverInfo));
+            m_processor->setActiveServer(ServerInfo(serverInfo));
         }
     } else if (msg.type == PluginTrayMessage::GET_RECENTS) {
         logln("updating recents from tray");
@@ -2115,7 +2147,7 @@ void PluginProcessor::TrayConnection::messageReceived(const MemoryBlock& message
         std::lock_guard<std::mutex> lock(m_recentsMtx);
         m_recents.swapWith(recents);
     } else if (msg.type == PluginTrayMessage::RELOAD) {
-        m_processor->getClient().reconnect();
+        m_processor->reconnectByUser();
     }
 }
 

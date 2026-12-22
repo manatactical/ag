@@ -836,7 +836,7 @@ void PluginEditor::showServerMenu() {
     if (m_processor.getClient().isReadyLockFree()) {
         m.addItem("Reload", [this] {
             traceScope();
-            m_processor.getClient().reconnect();
+            m_processor.reconnectByUser();
         });
         m.addSeparator();
     }
@@ -971,7 +971,7 @@ void PluginEditor::showServerMenu() {
                 });
                 srvMenu.addItem("Reconnect", [this] {
                     traceScope();
-                    m_processor.getClient().reconnect();
+                    m_processor.reconnectByUser();
                 });
                 subm.addSubMenu(name, srvMenu, true, nullptr, true, 0);
             } else {
@@ -1008,7 +1008,7 @@ void PluginEditor::showServerMenu() {
             });
             srvMenu.addItem("Reconnect", [this] {
                 traceScope();
-                m_processor.getClient().reconnect();
+                m_processor.reconnectByUser();
             });
             subm.addSubMenu(s, srvMenu, true, nullptr, true, 0);
         } else {

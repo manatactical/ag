@@ -385,6 +385,10 @@ class PluginProcessor : public AudioProcessor,
     String getActiveServerHost() const { return m_client->getServer().getHostAndID(); }
     String getActiveServerName() const;
     void setActiveServer(const ServerInfo& s);
+    // reconnect requested by the user: plugins skipped after load timeouts get another try
+    void reconnectByUser();
+    // true while the MIDI input needs the chain: the block has events or notes are held
+    static bool updateActiveMidiNotes(const MidiBuffer& midi, bool (&activeNotes)[128]);
     Array<ServerInfo> getServersMDNS();
     void setCPULoad(float load);
 
@@ -572,6 +576,8 @@ class PluginProcessor : public AudioProcessor,
     std::mutex m_paramFlushMtx;
     std::atomic_bool m_paramsPending{false};
     bool m_offlineWaitFailed = false;  // audio thread only
+    bool m_inBypass = false;  // audio thread only
+    std::atomic_bool m_resetLoadTimeouts{false};
     std::atomic_bool m_streamStale{false};  // audio was held back, see AudioStreamer::muteBuffered()
     AudioBuffer<float> m_sendTmpBufferF;
     AudioBuffer<double> m_sendTmpBufferD;

@@ -24,6 +24,113 @@ class AudioStreamerTest : public UnitTest {
   public:
     AudioStreamerTest() : UnitTest("AudioStremer") {}
 
+    // behaviour of the mock server and what it has seen
+    std::atomic_int m_replyDelayMs{0};  // for the next audio reply only
+    std::atomic_int m_loadDelayMs{0};
+    std::atomic_bool m_breakLoads{false};  // fail loads in a way that makes the client reconnect
+    std::atomic_int m_handshakes{0};
+    std::atomic<uint64> m_channelMask{0};
+    std::mutex m_seenMtx;
+    std::vector<int> m_notes;  // note number, plus 1000 for a note on
+    StringArray m_loads;
+
+    std::vector<int> getNotes() {
+        std::lock_guard<std::mutex> lock(m_seenMtx);
+        return m_notes;
+    }
+
+    StringArray getLoads() {
+        std::lock_guard<std::mutex> lock(m_seenMtx);
+        return m_loads;
+    }
+
+    void resetSeen() {
+        std::lock_guard<std::mutex> lock(m_seenMtx);
+        m_notes.clear();
+        m_loads.clear();
+    }
+
+    bool waitFor(std::function<bool()> cond, int timeoutMs) {
+        auto until = Time::getMillisecondCounter() + (uint32)timeoutMs;
+        while (!cond() && Time::getMillisecondCounter() < until) {
+            Thread::sleep(20);
+        }
+        return cond();
+    }
+
+    void handleCommand(StreamingSocket* cmd, std::shared_ptr<Message<Any>> msg) {
+        LogTag tag("test");
+        if (msg->getType() == CPULoad::Type) {
+            Message<CPULoad> load(&tag);
+            PLD(load).setFloat(0.0f);
+            load.send(cmd);
+            return;
+        }
+        if (msg->getType() != AddPlugin::Type) {
+            return;
+        }
+        auto add = Message<Any>::convert<AddPlugin>(msg);
+        if (nullptr == add) {
+            return;
+        }
+        auto id = jsonGetValue(add->payload.getJson(), "id", String());
+        {
+            std::lock_guard<std::mutex> lock(m_seenMtx);
+            m_loads.add(id);
+        }
+        Thread::sleep(m_loadDelayMs);
+        Message<AddPluginResult> result(&tag);
+        if (m_breakLoads && id.isNotEmpty()) {
+            PLD(result).setJson({{"err", "x"}});
+        } else {
+            PLD(result).setJson({{"success", false}, {"err", "x"}});
+        }
+        result.send(cmd);
+    }
+
+    static void setStereo(PluginProcessor& proc) {
+        while (proc.getBusCount(true) > 1 && proc.canRemoveBus(true)) {
+            proc.removeBus(true);
+        }
+        AudioProcessor::BusesLayout l;
+        l.inputBuses.add(AudioChannelSet::stereo());
+        l.outputBuses.add(AudioChannelSet::stereo());
+        proc.setBusesLayout(l);
+    }
+
+    void connect(PluginProcessor& proc, int numBuffers, bool liveMode = false) {
+        proc.getClient().NUM_OF_BUFFERS = numBuffers;
+        proc.getClient().FIXED_OUTBOUND_BUFFER = false;
+        proc.getClient().LIVE_MODE = liveMode;
+        setStereo(proc);
+        proc.prepareToPlay(48000.0, 512);
+        proc.setBypassWhenNotConnected(false);
+        proc.setTransferMode(PluginProcessor::TM_ALWAYS);
+        proc.getClient().setServer(String("127.0.0.1:999:test:0:0:1"));
+        expect(waitFor([&] { return proc.getClient().isReadyLockFree(); }, 15000), "client not ready");
+        // the streamer is there before the callback that marks the chain as loaded
+        Thread::sleep(200);
+    }
+
+    static float process(PluginProcessor& proc, float value, const MidiBuffer& midiIn = {}) {
+        AudioBuffer<float> buf(2, 512);
+        setBufferSamples(buf, value);
+        MidiBuffer midi(midiIn);
+        proc.processBlock(buf, midi);
+        return buf.getSample(0, 0);
+    }
+
+    static json pluginState(PluginProcessor& proc, int numPlugins) {
+        auto j = proc.getState(false);
+        j["loadedPlugins"] = json::array();
+        for (int i = 0; i < numPlugins; i++) {
+            PluginProcessor::LoadedPlugin plug;
+            plug.id = "p1";
+            j["loadedPlugins"].push_back(plug.toJson());
+        }
+        return j;
+    }
+
     void runTest() override {
         // setup a mock server
         FnThread mock;
@@ -40,6 +147,8 @@ class AudioStreamerTest : public UnitTest {
                         HandshakeRequest cfg;
                         int len = clnt->read(&cfg, sizeof(cfg), true);
                         if (len > 0) {
+                            m_channelMask = cfg.activeChannels;
+                            m_handshakes++;
                             if (cfg.version >= AG_PROTOCOL_VERSION) {
                                 auto workerMasterSocket = std::make_shared<StreamingSocket>();
                                 setNonBlocking(workerMasterSocket->getRawSocketHandle());
@@ -78,17 +187,38 @@ class AudioStreamerTest : public UnitTest {
                                     Uuid traceId = Uuid::null();
                                     MessageHelper::Error e;
 
-                                    while (!FnThread::currentThreadShouldExit() && audio->isConnected()) {
-                                        if (audio->waitUntilReady(true, 100) != 0) {
-                                            if (amsg.readFromClient(audio, bufferF, bufferD, midi, posInfo, &e,
-                                                                    *bytesIn, traceId)) {
-                                                if (amsg.isDouble()) {
-                                                    amsg.sendToClient(audio, bufferD, midi, 0, bufferD.getNumChannels(),
-                                                                      &e, *bytesOut);
-                                                } else {
-                                                    amsg.sendToClient(audio, bufferF, midi, 0, bufferF.getNumChannels(),
-                                                                      &e, *bytesOut);
+                                    MessageFactory factory(&testTag);
+
+                                    // until the client closes a connection
+                                    while (cmdIn && audio && !FnThread::currentThreadShouldExit() && audio->isConnected()) {
+                                        if (cmdIn->waitUntilReady(true, 0) != 0) {
+                                            auto cmd = factory.getNextMessage(cmdIn, &e, 1000);
+                                            if (nullptr == cmd) {
+                                                break;
+                                            }
+                                            handleCommand(cmdIn, cmd);
+                                        }
+                                        if (audio->waitUntilReady(true, 20) != 0) {
+                                            if (!amsg.readFromClient(audio, bufferF, bufferD, midi, posInfo, &e,
+                                                                     *bytesIn, traceId)) {
+                                                break;
+                                            }
+                                            {
+                                                std::lock_guard<std::mutex> lock(m_seenMtx);
+                                                for (auto ev : midi) {
+                                                    auto m = ev.getMessage();
+                                                    if (m.isNoteOnOrOff()) {
+                                                        m_notes.push_back(m.getNoteNumber() + (m.isNoteOn() ? 1000 : 0));
+                                                    }
                                                 }
+                                            }
+                                            Thread::sleep(m_replyDelayMs.exchange(0));
+                                            if (amsg.isDouble()) {
+                                                amsg.sendToClient(audio, bufferD, midi, 0, bufferD.getNumChannels(), &e,
+                                                                  *bytesOut);
+                                            } else {
+                                                amsg.sendToClient(audio, bufferF, midi, 0, bufferF.getNumChannels(), &e,
+                                                                  *bytesOut);
                                             }
                                         }
                                     }
@@ -127,14 +257,7 @@ class AudioStreamerTest : public UnitTest {
         proc.getClient().NUM_OF_BUFFERS = 2;
         proc.getClient().FIXED_OUTBOUND_BUFFER = false;
 
-        while (proc.getBusCount(true) > 1 && proc.canRemoveBus(true)) {
-            proc.removeBus(true);
-        }
-
-        AudioProcessor::BusesLayout l;
-        l.inputBuses.add(AudioChannelSet::stereo());
-        l.outputBuses.add(AudioChannelSet::stereo());
-        proc.setBusesLayout(l);
+        setStereo(proc);
 
         proc.prepareToPlay(sampleRate, blockSize);
 
@@ -210,7 +333,159 @@ class AudioStreamerTest : public UnitTest {
         sendReadAndCheck(5.0f, 0.0f, blockSize);
         sendReadAndCheck(0.0f, 5.0f, blockSize);
 
+        beginTest("Offline, a late reply leaves no gap");
+
+        proc.reset();
+        proc.setNonRealtime(true);
+        for (int i = 1; i <= 6; i++) {
+            if (i == 2) {
+                m_replyDelayMs = 1500;
+            }
+            expectEquals(process(proc, (float)i), (float)jmax(0, i - 2));
+        }
+        proc.setNonRealtime(false);
+
+        beginTest("The bypass delay starts empty");
+        {
+            AudioBuffer<float> buf(2, 512);
+            MidiBuffer midi;
+            for (int i = 0; i < 3; i++) {
+                setBufferSamples(buf, 1.0f);
+                proc.processBlockBypassed(buf, midi);
+            }
+            checkBufferSamples(buf, 1.0f);
+            process(proc, 0.0f);
+            for (int i = 0; i < 2; i++) {
+                setBufferSamples(buf, 0.0f);
+                proc.processBlockBypassed(buf, midi);
+                checkBufferSamples(buf, 0.0f);
+            }
+        }
+
+        beginTest("A changed channel mask reconnects");
+        {
+            auto j = proc.getState(false);
+            int handshakes = m_handshakes;
+            expect(proc.setState(j));
+            Thread::sleep(2500);
+            expectEquals(m_handshakes.load(), handshakes);
+
+            uint64 mask = jsonGetValue(j, "ActiveChannels", (uint64)0) ^ 2;
+            j["ActiveChannels"] = mask;
+            expect(proc.setState(j));
+            expect(waitFor([&] { return m_handshakes > handshakes && m_channelMask == mask; }, 5000), "no reconnect");
+            expect(waitFor([&] { return proc.getClient().isReadyLockFree(); }, 5000), "not ready again");
+        }
+
         proc.releaseResources();
+        proc.getClient().signalThreadShouldExit();
+        proc.getClient().close();
+
+        beginTest("Notes of dropped blocks reach the server, queued");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            connect(p, 2, true);
+            resetSeen();
+            m_replyDelayMs = 500;
+            std::vector<int> sent;
+            for (int note = 0; note < 10; note++) {
+                MidiBuffer midi;
+                midi.addEvent(MidiMessage::noteOff(1, note), 0);
+                process(p, 0.0f, midi);
+                sent.push_back(note);
+            }
+            Thread::sleep(700);
+            for (int i = 0; i < 5; i++) {
+                process(p, 0.0f);
+                Thread::sleep(20);
+            }
+            expect(waitFor([&] { return getNotes().size() >= sent.size(); }, 2000), "notes lost");
+            expect(getNotes() == sent, "notes out of order");
+        }
+
+        beginTest("Notes of dropped blocks reach the server, unbuffered");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            connect(p, 0, true);
+            resetSeen();
+            m_replyDelayMs = 300;
+            process(p, 0.0f);
+            MidiBuffer on, off, next;
+            on.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 0);
+            off.addEvent(MidiMessage::noteOff(1, 60), 0);
+            next.addEvent(MidiMessage::noteOn(1, 61, (uint8)100), 0);
+            process(p, 0.0f, on);
+            process(p, 0.0f, off);
+            Thread::sleep(600);
+            process(p, 0.0f, next);
+            expect(waitFor([&] { return getNotes().size() >= 3; }, 2000), "notes lost");
+            expect(getNotes() == std::vector<int>({1060, 60, 1061}), "notes out of order");
+        }
+
+        beginTest("Real-time, a late reply is never taken for a later block");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            connect(p, 0, true);
+            m_replyDelayMs = 1200;
+            bool recovered = false;
+            for (int i = 1; i < 120 && !recovered; i++) {
+                float out = process(p, (float)i);
+                expect(out == 0.0f || out == (float)i, "block " + String(i) + " returned " + String(out));
+                recovered = i > 1 && out == (float)i && m_replyDelayMs == 0 && i > 30;
+                Thread::sleep(50);
+            }
+            expect(recovered, "no audio after the late reply");
+        }
+
+        beginTest("Removing the plugin during a load does not wait for the chain");
+        {
+            auto p = std::make_unique<PluginProcessor>(AudioProcessor::wrapperType_Undefined);
+            expect(p->setState(pluginState(*p, 4)));
+            resetSeen();
+            m_loadDelayMs = 1000;
+            p->getClient().setServer(String("127.0.0.1:999:test:0:0:1"));
+            p->prepareToPlay(48000.0, 512);
+            expect(waitFor([&] { return getLoads().size() > 0; }, 15000), "no load");
+            auto start = Time::getMillisecondCounter();
+            p.reset();
+            expect(Time::getMillisecondCounter() - start < 2500, "destructor waited for the whole chain");
+            expectEquals(getLoads().size(), 1);
+            m_loadDelayMs = 0;
+        }
+
+        beginTest("A skipped plugin is tried again on a user reconnect");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            expect(p.setState(pluginState(p, 1)));
+            resetSeen();
+            m_breakLoads = true;
+            p.getClient().setServer(String("127.0.0.1:999:test:0:0:1"));
+            p.prepareToPlay(48000.0, 512);
+            expect(waitFor([&] { return getLoads().size() >= 3; }, 20000), "loads missing");
+            expect(waitFor([&] { return p.getClient().isReadyLockFree(); }, 5000), "not ready");
+            m_breakLoads = false;
+            p.reconnectByUser();
+            expect(waitFor([&] { return getLoads().size() >= 4; }, 5000), "no reload");
+            expectEquals(getLoads().joinIntoString(","), String("p1,p1,,p1"));
+        }
+
+        beginTest("Transfer with MIDI: any event and held notes");
+        {
+            bool notes[128] = {};
+            MidiBuffer midi;
+            expect(!PluginProcessor::updateActiveMidiNotes(midi, notes), "empty block");
+            midi.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 0);
+            midi.addEvent(MidiMessage::noteOff(1, 60), 10);
+            expect(PluginProcessor::updateActiveMidiNotes(midi, notes), "note within one block");
+            expect(!PluginProcessor::updateActiveMidiNotes({}, notes), "after the note");
+            midi.clear();
+            midi.addEvent(MidiMessage::controllerEvent(1, 7, 1), 0);
+            expect(PluginProcessor::updateActiveMidiNotes(midi, notes), "controller only");
+            midi.clear();
+            midi.addEvent(MidiMessage::noteOn(1, 61, (uint8)100), 0);
+            expect(PluginProcessor::updateActiveMidiNotes(midi, notes), "note on");
+            expect(PluginProcessor::updateActiveMidiNotes({}, notes), "held note");
+        }
 
         mock.stopThread(-1);
 

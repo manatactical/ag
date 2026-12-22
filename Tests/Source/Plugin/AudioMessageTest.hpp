@@ -12,6 +12,7 @@
 
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "Utils.hpp"
@@ -346,6 +347,28 @@ class AudioMessageTest : public UnitTest {
     void runTest() override {
         StreamingSocket listener, a;
         std::unique_ptr<StreamingSocket> b;
+        beginTest("The read timeout limits the time without progress");
+        {
+            StreamingSocket listener, a;
+            std::unique_ptr<StreamingSocket> b;
+            expect(connectPair(listener, a, b), "connect");
+            char out[6] = {1, 2, 3, 4, 5, 6}, in[6] = {};
+            std::thread sender([&] {
+                for (char c : out) {
+                    Thread::sleep(100);
+                    a.write(&c, 1);
+                }
+            });
+            MessageHelper::Error e;
+            expect(e47::read(b.get(), in, sizeof(in), 300, &e), "slow but steady body");
+            sender.join();
+            expect(std::memcmp(in, out, sizeof(in)) == 0, "data");
+
+            a.write(out, 3);
+            expect(!e47::read(b.get(), in, sizeof(in), 200, &e), "stalled body");
+            expectEquals((int)e.code, (int)MessageHelper::E_TIMEOUT);
+        }
+
         beginTest("socket pair");
         if (!connectPair(listener, a, b)) {
             expect(false, "can't create a socket pair");
