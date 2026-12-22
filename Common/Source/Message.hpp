@@ -259,10 +259,10 @@ class AudioMessage : public LogTagDelegate {
 
     template <typename T>
     bool readFromServer(StreamingSocket* socket, AudioBuffer<T>& buffer, MidiBuffer& midi, MessageHelper::Error* e,
-                        Meter& metric) {
+                        Meter& metric, int headerTimeoutMs = 1000) {
         traceScope();
         if (nullptr != socket && socket->isConnected()) {
-            if (!read(socket, &m_resHeader, sizeof(m_resHeader), 1000, e, &metric)) {
+            if (!read(socket, &m_resHeader, sizeof(m_resHeader), headerTimeoutMs, e, &metric)) {
                 MessageHelper::seterrstr(e, "response header");
                 return false;
             }

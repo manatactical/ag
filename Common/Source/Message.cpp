@@ -108,6 +108,10 @@ bool read(StreamingSocket* socket, void* data, int size, int timeoutMilliseconds
                 return false;
             }
             toRead -= len;
+            if (len > 0 && timeoutMilliseconds > 0) {
+                // the timeout limits the time without progress, large bodies may take longer on a slow link
+                until = Time::getMillisecondCounterHiRes() + timeoutMilliseconds;
+            }
         }
         now = Time::getMillisecondCounterHiRes();
     }
