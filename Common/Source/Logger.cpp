@@ -24,6 +24,14 @@ size_t Logger::m_instRefCount = 0;
 
 std::atomic_bool Logger::m_enabled{true};
 
+static void openStream(std::ofstream& stream, const File& file) {
+#ifdef JUCE_WINDOWS
+    stream.open(file.getFullPathName().toWideCharPointer());  // the narrow overload takes the ANSI code page
+#else
+    stream.open(file.getFullPathName().toRawUTF8());
+#endif
+}
+
 Logger::Logger(const String& appName, const String& filePrefix, bool linkLatest) : Thread("Logger") {
 #ifdef JUCE_DEBUG
     m_logToErr = juce_isRunningUnderDebugger();
@@ -105,7 +113,7 @@ void Logger::logMsg(const String& msg, bool flush) {
             m_fileSize = 0;
             m_outstream.close();
             m_file.moveFileTo(m_file.getSiblingFile(m_file.getFileNameWithoutExtension() + "_old.log"));
-            m_outstream.open(m_file.getFullPathName().getCharPointer());
+            openStream(m_outstream, m_file);
         }
     }
     if (m_logToErr) {
@@ -191,7 +199,7 @@ void Logger::setEnabled(bool b) {
                 if (!m_inst->m_file.exists()) {
                     m_inst->m_file.create();
                 }
-                m_inst->m_outstream.open(m_inst->m_file.getFullPathName().getCharPointer());
+                openStream(m_inst->m_outstream, m_inst->m_file);
             }
             if (!m_inst->m_logDirectly) {
                 m_inst->startThread();
