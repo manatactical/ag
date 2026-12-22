@@ -1509,6 +1509,8 @@ void PluginEditor::showSettingsMenu() {
             m_processor.setCrashReporting(!m_processor.getCrashReporting());
             m_processor.saveConfig();
         });
+        subm.addItem("Reports include log and trace files, which can contain host names and paths", false, false,
+                     nullptr);
     }
     m.addSubMenu("Diagnostics", subm);
     subm.clear();

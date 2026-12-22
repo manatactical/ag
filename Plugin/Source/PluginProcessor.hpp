@@ -381,7 +381,7 @@ class PluginProcessor : public AudioProcessor,
     float getScaleFactor() const { return m_scale; }
     void setScaleFactor(float f) { m_scale = f; }
     bool getCrashReporting() const { return m_crashReporting; }
-    void setCrashReporting(bool b) { m_crashReporting = b; }
+    void setCrashReporting(bool b);
     bool supportsCrashReporting() const { return wrapperType != wrapperType_AAX; }
     Array<ServerPlugin> getRecents();
     void updateRecents(const ServerPlugin& plugin);
@@ -568,6 +568,10 @@ class PluginProcessor : public AudioProcessor,
     bool m_editAlways = true;
     mutable std::mutex m_serversMtx;  // m_servers is used by the message and the client thread
     StringArray m_servers;
+    std::mutex m_sentryMtx;
+    bool m_sentryHeld = false;
+
+    void updateCrashReporting();
     String m_activeServerFromCfg;
     int m_activeServerLegacyFromCfg = -1;
     String m_presetsDir;
@@ -606,7 +610,7 @@ class PluginProcessor : public AudioProcessor,
     bool m_showSidechainDisabledInfo = true;
     bool m_noSrvPluginListFilter = false;
     float m_scale = 1.0;
-    bool m_crashReporting = true;
+    std::atomic_bool m_crashReporting{true};
 
     std::atomic_int m_transferModeFx{TM_ALWAYS};
     std::atomic_int m_transferModeMidi{TM_ALWAYS};

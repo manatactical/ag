@@ -38,6 +38,7 @@ void App::initialise(const String& /*commandLineParameters*/) {
     ServiceReceiver::initialize(0);
     if (jsonGetValue(cfg, "CrashReporting", true)) {
         Sentry::initialize();
+        m_sentryInitialized = true;
     }
 }
 
@@ -45,7 +46,9 @@ void App::shutdown() {
     m_srv.stop();
     ServiceReceiver::cleanup(0);
     Logger::cleanup();
-    Sentry::cleanup();
+    if (m_sentryInitialized) {
+        Sentry::cleanup();
+    }
 }
 
 void App::loadConfig() {

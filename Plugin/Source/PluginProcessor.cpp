@@ -74,9 +74,7 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
 
     loadConfig();
 
-    if (supportsCrashReporting() && m_crashReporting) {
-        Sentry::initialize();
-    }
+    updateCrashReporting();
 #endif
 
     m_unusedParam.name = "(unassigned)";
@@ -223,8 +221,29 @@ PluginProcessor::~PluginProcessor() {
 #ifndef AG_UNIT_TESTS
     Tracer::cleanup();
     Logger::cleanup();
-    Sentry::cleanup();
+    if (m_sentryHeld) {
+        Sentry::cleanup();
+    }
 #endif
+}
+
+void PluginProcessor::setCrashReporting(bool b) {
+    m_crashReporting = b;
+    updateCrashReporting();
+}
+
+void PluginProcessor::updateCrashReporting() {
+    // sentry counts its users, every instance holds at most one reference
+    std::lock_guard<std::mutex> lock(m_sentryMtx);
+    bool wanted = supportsCrashReporting() && m_crashReporting;
+    if (wanted != m_sentryHeld) {
+        m_sentryHeld = wanted;
+        if (wanted) {
+            Sentry::initialize();
+        } else {
+            Sentry::cleanup();
+        }
+    }
 }
 
 void PluginProcessor::loadConfig() {
@@ -295,7 +314,10 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
         m_noSrvPluginListFilter = noSrvPluginListFilter;
         m_client->reconnect();
     }
-    m_crashReporting = jsonGetValue(j, "CrashReporting", m_crashReporting);
+    m_crashReporting = jsonGetValue(j, "CrashReporting", m_crashReporting.load());
+    if (isUpdate) {
+        updateCrashReporting();
+    }
     m_showSidechainDisabledInfo = jsonGetValue(j, "ShowSidechainDisabledInfo", m_showSidechainDisabledInfo);
     m_disableTray = jsonGetValue(j, "DisableTray", m_disableTray);
     m_disableRecents = jsonGetValue(j, "DisableRecents", m_disableRecents);
@@ -376,7 +398,7 @@ void PluginProcessor::saveConfig(int numOfBuffers, bool saveBufferDefaults, cons
     jcfg["PresetsDir"] = m_presetsDir.toStdString();
     jcfg["DefaultPreset"] = m_defaultPreset.toStdString();
     jcfg["EditAlways"] = m_editAlways;
-    jcfg["CrashReporting"] = m_crashReporting;
+    jcfg["CrashReporting"] = m_crashReporting.load();
     jcfg["ShowSidechainDisabledInfo"] = m_showSidechainDisabledInfo;
     jcfg["DisableTray"] = m_disableTray;
     jcfg["DisableRecents"] = m_disableRecents;

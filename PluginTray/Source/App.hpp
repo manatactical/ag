@@ -174,6 +174,7 @@ class App : public JUCEApplication, public LogTag {
 
   private:
     bool m_keepRunning = false;
+    bool m_sentryInitialized = false;
     std::unique_ptr<Tray> m_tray;
     Server m_srv;
     std::unordered_map<String, Array<ServerPlugin>> m_recents;
