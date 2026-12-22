@@ -137,6 +137,14 @@ class ServerConfigTest : UnitTest {
                 Server srv(json{{"ID", 999}});
                 srv.loadConfig();
                 expect(srv.getExcludeList().count("/broken.vst3") == 1);
+
+                // quitting during the scan must not exclude it again
+                srv.setPluginExcluded("/broken.vst3", false);
+                srv.saveConfig();
+                srv.signalThreadShouldExit();
+                srv.addPlugins({"/broken.vst3"}, nullptr);
+                Thread::sleep(500);
+                expect(srv.getExcludeList().empty());
             }
 
             file.deleteFile();
@@ -226,6 +234,9 @@ class ServerConfigTest : UnitTest {
             expect(!Server::isHostAllowed("192.168.2.20", allowed));
             expect(!Server::isHostAllowed("::ffff:10.0.0.20", allowed));
             expect(!Server::isHostAllowed("", allowed));
+            for (auto& own : IPAddress::getAllAddresses()) {
+                expect(Server::isHostAllowed("::ffff:" + own.toString(), allowed));
+            }
         }
 
         beginTest("bind address");

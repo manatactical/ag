@@ -610,6 +610,11 @@ void Server::addPlugins(const std::vector<String>& names, std::function<void()> 
     m_addPluginsPool.addJob([this, names, onDone] {
         traceScope();
         scanForPlugins(names);
+        if (threadShouldExit()) {
+            // aborted, a plugin that has not been scanned must not count as failed
+            saveKnownPluginList();
+            return;
+        }
         auto types = m_pluginList.getTypes();
         for (auto& name : names) {
             bool found = false;
@@ -1303,6 +1308,12 @@ bool Server::isHostAllowed(const String& host, const StringArray& allowed) {
             return true;
         }
     }
+    // a plugin on this machine that found the server via mDNS connects through the LAN address
+    for (auto& own : IPAddress::getAllAddresses()) {
+        if (own.toString() == addr) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -1374,7 +1385,13 @@ void Server::runServer() {
 
     m_sandboxDeleter = std::make_unique<SandboxDeleter>();
 
-#ifndef JUCE_WINDOWS
+    auto bindHost = getBindHost();
+#ifdef JUCE_WINDOWS
+    // Windows lets us bind to a specific address while an old server still holds the port on all addresses
+    if (bindHost.isNotEmpty()) {
+        checkPort();
+    }
+#else
     checkPort();
 #endif
 
@@ -1383,7 +1400,6 @@ void Server::runServer() {
         return;
     }
 
-    auto bindHost = getBindHost();
     logln("creating listener " << (bindHost.isEmpty() ? "*" : bindHost) << ":" << (m_port + getId()));
     bool listening = m_masterSocket.createListener6(m_port + getId(), bindHost);
 #ifdef JUCE_WINDOWS
