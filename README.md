@@ -1,19 +1,15 @@
 # AudioGridder
 
 AudioGridder is a network bridge for audio and MIDI that allows for offloading
-the DSP processing of audio plugins to remote computers running macOS or
-Windows. This can come in handy when mixing complex projects or running CPU
-intensive instruments for instance.  AudioGridder comes with a plugin and a
-server and supports VST2, VST3 and AudioUnit plugin formats. Plugins can be
-hosted and accessed across the network: simply run the AudioGridder server on a
-remote machine and connect your DAW using the AudioGridder plugin. This allows
-you to add remote insert chains or instruments into your DAW's signal paths. The
-DSP code of the loaded remote plugins will be executed on the remote machine and
-the remote plugin UI's will be streamed over the wire. With AudioGridder you get
-an experience very close to hosting the plugins directly in your DAW but not
-using your local CPU.
+the DSP processing of audio plugins to remote computers. This can come in handy
+when mixing complex projects or running CPU intensive instruments for instance.
+AudioGridder comes with a plugin and a server: run the server on a remote machine
+and connect your DAW using the AudioGridder plugin. This allows you to add remote
+insert chains or instruments into your DAW's signal paths. The DSP code of the
+loaded remote plugins is executed on the remote machine and the remote plugin
+UIs are streamed over the wire.
 
-For more information and intstallation instructions, please visit
+For more information, please visit
 [https://audiogridder.com](https://audiogridder.com).
 
 <p align="left">
@@ -32,24 +28,20 @@ Issues will only be created as a result of a discussion going forward.
 
 # Installation
 
-Please find the latest installers in the 
-[download](https://audiogridder.com/download/) section.
+Build from source as described below. The installers in the
+[download](https://audiogridder.com/download/) section of the website are the
+upstream releases.
 
-## macOS Homebrew
+# Building
 
-On macOS you can install AudioGridder via homebrew:
-
-```
-brew install audiogridder-plugin
-```
-```
-brew install audiogridder-server
-```
+Requires CMake 3.22 or newer and a C++20 compiler. FFmpeg and libwebp come from
+[vcpkg](https://vcpkg.io), JUCE 9.0.7 is fetched and patched by CMake. The
+[development guide](DEVELOP.md) has the complete commands for the macOS plugin
+(`-DAG_WITH_SERVER=OFF`) and the Windows server (`-DAG_WITH_PLUGIN=OFF`).
 
 # Features
 
-- VST2 / VST3 / AAX / AudioUnit (macOS only)
-- Effect & Instrument plugins
+- Effect, Instrument and MIDI effect plugins
 - Latency compensation
 - 32/64 bit float processing
 - Audio over network
@@ -62,11 +54,31 @@ brew install audiogridder-server
 
 # Compatibility
 
-- Server: macOS 10.7+, Windows 7+
-- Plugin: macOS 10.7+, Windows 7+, Linux
-- AudioGridder is 64bit only
-- The server supports AudioUnit (macOS only) and VST2/VST3 plugins
-- The plugin is available as VST2/VST3, AAX and AudioUnit (macOS only)
+- Plugin: VST3 and AudioUnit on macOS 15 or newer (built and tested on arm64).
+  VST2 and AAX are switched off by default and need their SDKs.
+- Server: Windows 10 or newer (x64). It hosts VST3 and LV2 plugins, VST2 only if
+  built with the VST2 SDK.
+- The macOS server does not build at the moment: with the macOS 15 target,
+  `Server/Source/Screen.mm` uses screen capture calls that no longer exist.
+
+# Network security
+
+The protocol has no encryption and no authentication. Run the server only on a
+trusted LAN and never expose it to the internet.
+
+# Server settings
+
+The server reads `audiogridderserver.cfg` (`audiogridderserver<id>.cfg` for
+server ID 1 and up) from `%APPDATA%\AudioGridder` on Windows and from
+`~/.audiogridder` elsewhere. It is JSON and read at startup.
+
+- `AllowedHosts`: list of client addresses that may connect, `*` and `?` are
+  wildcards, for example `["192.168.1.*"]`. Empty (default) allows every
+  address, the local machine is always allowed. Also in the server settings.
+- `LoadPluginTimeoutMS`: how long loading a plugin may take, in milliseconds
+  (default 15000, minimum 5000).
+- `ClipboardSync`: send text copied on the server to the client while a plugin
+  editor is open (default `true`). Also in the server settings.
 
 # Donations
 
@@ -78,5 +90,9 @@ AudioGridder is free. If you use it, please consider supporting the project:
 # Contributing
 
 Pull requests are welcome! Please follow the
-[development guide](https://github.com/apohl79/audiogridder/blob/master/DEVELOP.md)
+[development guide](DEVELOP.md)
 if you'd like to contribute to the project and to get started.
+
+# License
+
+MIT, see [COPYING](COPYING). AudioGridder was created by Andreas Pohl.
