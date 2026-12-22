@@ -10,6 +10,7 @@
 
 #include <JuceHeader.h>
 
+#include "NewServerWindow.hpp"
 #include "PluginProcessor.hpp"
 
 namespace e47 {
@@ -54,6 +55,15 @@ class ServerListTest : public UnitTest {
             expectEquals(PluginProcessor::mergeServers(json::array(), own).joinIntoString(","), String("one"));
             json cfg = {{"Servers", {1, "two", nullptr, "two"}}};
             expectEquals(PluginProcessor::mergeServers(cfg, own).joinIntoString(","), String("two"));
+        }
+
+        beginTest("New server input is checked, everything the parser understands is accepted");
+        for (auto* ok : {"host", "host.local", "192.168.1.2", "host:1", "host:1:My Server", "::1", "fe80::1%en0",
+                         "2001:db8::2", R"({"host": "::1", "id": 0})"}) {
+            expect(NewServerWindow::getInputError(ok).isEmpty(), ok);
+        }
+        for (auto* bad : {"", "my host", "http://host", "host/path", ":1", "host:-1", "{broken"}) {
+            expect(NewServerWindow::getInputError(bad).isNotEmpty(), bad);
         }
     }
 };

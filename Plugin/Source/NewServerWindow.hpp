@@ -6,6 +6,7 @@
  */
 
 #ifndef NewServerWindow_hpp
+#define NewServerWindow_hpp
 
 #include <JuceHeader.h>
 
@@ -23,10 +24,14 @@ class NewServerWindow : public TopLevelWindow, public TextButton::Listener {
     using OkFuction = std::function<void(String s)>;
     void onOk(OkFuction f) { m_onOk = f; }
 
-    void activeWindowStatusChanged() override;
+    bool keyPressed(const KeyPress& key) override;
+
+    // why the (trimmed) input can't be a server, empty if it can
+    static String getInputError(const String& input);
 
   private:
     TextEditor m_server;
+    Label m_error;
     TextButton m_ok;
     TextButton m_cancel;
 

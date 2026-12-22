@@ -14,6 +14,7 @@
 #include "StatisticsWindow.hpp"
 #include "Utils.hpp"
 #include "WindowHelper.hpp"
+#include "NewServerWindow.hpp"
 
 namespace e47 {
 
@@ -79,6 +80,8 @@ class PluginEditor : public AudioProcessorEditor,
     ImageComponent m_logo;
     TooltipWindow m_tooltipWindow;
     bool m_connected = false;
+    Component::SafePointer<NewServerWindow> m_newServerWindow;
+    ScopedMessageBox m_messageBox;
 
     struct ToolsButton : TextButton {
         void paintButton(Graphics& g, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;

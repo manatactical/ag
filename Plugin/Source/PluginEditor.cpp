@@ -176,6 +176,7 @@ PluginEditor::~PluginEditor() {
     // first, the receiver thread calls into this editor until the callback is gone
     m_processor.getClient().setPluginScreenUpdateCallback(nullptr);
     stopAsyncFunctors();
+    m_newServerWindow.deleteAndZero();
     logln("destroying editor");
     m_positionTracker.reset();
     m_wantsScreenUpdates = false;
@@ -1073,8 +1074,19 @@ void PluginEditor::showServerMenu() {
             });
             srvMenu.addItem("Remove", [this, s] {
                 traceScope();
-                m_processor.delServer(s);
-                m_processor.saveConfig();
+                auto options = MessageBoxOptions()
+                                   .withIconType(MessageBoxIconType::QuestionIcon)
+                                   .withTitle("Remove Server")
+                                   .withMessage("Are you sure to remove >" + ServerInfo(s).getNameAndID() + "< ?")
+                                   .withButton("Yes", 1)
+                                   .withButton("No", 0)
+                                   .withAssociatedComponent(this);
+                // the box goes away with the editor, so the callback can't outlive it
+                m_messageBox = AlertWindow::showScopedAsync(options, [this, s](int result) {
+                    if (result == 1) {
+                        m_processor.delServer(s);
+                    }
+                });
             });
             subm.addSubMenu(s, srvMenu);
         }
@@ -1084,7 +1096,10 @@ void PluginEditor::showServerMenu() {
 
     subm.addItem("Add", [this] {
         traceScope();
+        m_newServerWindow.deleteAndZero();
+        // deletes itself when it gets closed
         auto w = new NewServerWindow((float)(getScreenX() + 2), (float)(getScreenY() + 30));
+        m_newServerWindow = w;
         w->onOk([this, self = Component::SafePointer<PluginEditor>(this)](String server) {
             traceScope();
             if (self == nullptr) {
@@ -1094,8 +1109,6 @@ void PluginEditor::showServerMenu() {
             m_processor.setActiveServer(server);
             m_processor.saveConfig();
         });
-        w->setAlwaysOnTop(true);
-        w->runModalLoop();
     });
 
     subm.addItem("Test Connections...", [this] {
