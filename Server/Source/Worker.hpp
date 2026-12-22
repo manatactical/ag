@@ -13,6 +13,7 @@
 
 #include "AudioWorker.hpp"
 #include "Message.hpp"
+#include "MouseButtons.hpp"
 #include "ScreenWorker.hpp"
 #include "Utils.hpp"
 
@@ -69,6 +70,8 @@ class Worker : public Thread, public LogTag {
     std::shared_ptr<AudioWorker> m_audio;
     std::shared_ptr<ScreenWorker> m_screen;
     std::atomic_int m_activeEditorIdx{-1};
+    // shared: the release on disconnect can run after the worker is gone
+    std::shared_ptr<MouseButtons> m_mouseButtons = std::make_shared<MouseButtons>();
     MessageFactory m_msgFactory;
     bool m_noPluginListFilter = false;
     int m_sandboxModeRuntime = 0;
@@ -105,6 +108,7 @@ class Worker : public Thread, public LogTag {
     std::unique_ptr<KeyWatcher> m_keyWatcher;
     std::unique_ptr<ClipboardTracker> m_clipboardTracker;
 
+    void releaseMouseButtons();
     void sendKeys(const std::vector<uint16_t>& keysToPress);
     void sendClipboard(const String& val);
     void sendParamValueChange(int idx, int channel, int paramIdx, float val);

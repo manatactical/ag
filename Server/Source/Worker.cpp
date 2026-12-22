@@ -255,6 +255,8 @@ void Worker::run() {
         }
     }
 
+    releaseMouseButtons();
+
     if (nullptr != m_screen) {
         if (m_activeEditorIdx > -1) {
             m_screen->hideEditor();
@@ -400,6 +402,7 @@ void Worker::handleMessage(std::shared_ptr<Message<DelPlugin>> msg) {
         if (auto srv = getApp()->getServer()) {
             srv->sandboxHideEditor();
         }
+        releaseMouseButtons();
         m_screen->hideEditor();
         m_clipboardTracker->stop();
         m_activeEditorIdx = -1;
@@ -417,9 +420,11 @@ void Worker::handleMessage(std::shared_ptr<Message<EditPlugin>> msg) {
     if (auto proc = m_audio->getProcessor(idx)) {
         if (auto srv = getApp()->getServer()) {
             srv->sandboxShowEditor();
+            releaseMouseButtons();
             m_screen->showEditor(getThreadId(), proc, pDATA(msg)->channel, pDATA(msg)->x, pDATA(msg)->y,
                                  // the index can change while the editor is open
                                  [this] {
+                                     releaseMouseButtons();
                                      int activeIdx = m_activeEditorIdx;
                                      if (activeIdx > -1) {
                                          sendHideEditor(activeIdx);
@@ -443,6 +448,7 @@ void Worker::handleMessage(std::shared_ptr<Message<HidePlugin>> /* msg */, bool 
                 srv->sandboxHideEditor();
             }
         }
+        releaseMouseButtons();
         m_screen->hideEditor();
         m_clipboardTracker->stop();
         m_activeEditorIdx = -1;
@@ -470,9 +476,21 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
             if (ev.type == MouseEvType::WHEEL) {
                 mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
             } else {
+                m_mouseButtons->track(ev.type, point);
                 mouseEvent(ev.type, point.x, point.y, flags);
             }
+        } else if (m_mouseButtons->isReleaseOfPressed(ev.type)) {
+            // the editor is gone, the client coordinates can't be mapped anymore
+            m_mouseButtons->track(ev.type, m_mouseButtons->pos);
+            mouseEvent(ev.type, m_mouseButtons->pos.x, m_mouseButtons->pos.y);
         }
+    });
+}
+
+void Worker::releaseMouseButtons() {
+    // queued behind the pending mouse events, not bound to the worker's lifetime
+    MessageManager::callAsync([buttons = m_mouseButtons] {
+        buttons->releaseAll([](MouseEvType t, Point<float> p) { mouseEvent(t, p.x, p.y); });
     });
 }
 
