@@ -622,9 +622,12 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             return false;
         }
         auto jresult = PLD(msgResult).getJson();
-        if (!jresult["success"].get<bool>()) {
-            err = jresult["err"].get<std::string>();
+        if (!checkAddPluginResult(jresult, err)) {
             logln("load error: " << err);
+            // only a plain failure is followed by no further messages, otherwise the stream is out of sync
+            if (!jsonHasValue(jresult, "success") || jsonGetValue(jresult, "success", false)) {
+                m_error = true;
+            }
             return false;
         }
 
@@ -651,7 +654,7 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
         }
 
         // Number Multi-Mono instances
-        int pluginChannels = jresult["channelInstances"].get<int>();
+        int pluginChannels = jsonGetValue(jresult, "channelInstances", 0);
 
         Message<Parameters> msgParams(this);
         if (!msgParams.read(m_cmdOut.get(), &e, timeout.getMillisecondsLeft())) {
@@ -661,6 +664,12 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             return false;
         }
         auto jparams = msgParams.payload.getJson();
+        if (!jparams.is_null() && !jparams.is_array()) {
+            err = "invalid parameters in the server reply";
+            logln(err);
+            m_error = true;
+            return false;
+        }
         ParameterByChannelList paramsBak(std::move(params));
         params.resize((size_t)pluginChannels);
         for (auto& jparam : jparams) {
@@ -681,15 +690,28 @@ bool Client::addPlugin(String id, StringArray& presets, ParameterByChannelList& 
             }
         }
 
-        m_latency = jresult["latency"].get<int>();
-        hasEditor = jresult["hasEditor"].get<bool>();
-        scDisabled = jresult["disabledSideChain"].get<bool>();
+        m_latency = jsonGetValue(jresult, "latency", 0);
+        hasEditor = jsonGetValue(jresult, "hasEditor", false);
+        scDisabled = jsonGetValue(jresult, "disabledSideChain", false);
 
         return true;
     }
 
     m_error = true;
     return false;
+}
+
+bool Client::checkAddPluginResult(const json& j, String& err) {
+    if (!jsonGetValue(j, "success", false)) {
+        err = jsonGetValue(j, "err", String("invalid reply from the server"));
+        return false;
+    }
+    int channelInstances = jsonGetValue(j, "channelInstances", -1);
+    if (channelInstances < 0 || channelInstances > Defaults::PLUGIN_CHANNELS_MAX) {
+        err = "invalid number of channel instances in the server reply";
+        return false;
+    }
+    return true;
 }
 
 void Client::delPlugin(int idx) {
@@ -1213,8 +1235,12 @@ void Client::updatePluginList(bool sendRequest) {
     } else {
         auto jlist = PLD(msg).getJson();
         if (jsonHasValue(jlist, "plugins")) {
-            for (auto jplug : jlist["plugins"]) {
-                plugins.push_back(ServerPlugin::fromJson(jplug));
+            try {
+                for (auto jplug : jlist["plugins"]) {
+                    plugins.push_back(ServerPlugin::fromJson(jplug));
+                }
+            } catch (const json::exception& e) {
+                logln("invalid plugin list: " << e.what());
             }
         }
     }

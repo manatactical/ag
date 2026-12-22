@@ -410,6 +410,8 @@ void PluginEditor::buttonClicked(Button* button, const ModifierKeys& modifiers, 
                      "Are you sure to delete >" + m_processor.getLoadedPlugin(idx).name + "< ?", "Yes", "No") &&
                  self != nullptr)) {
                 m_processor.unloadPlugin(idx);
+                // the next plugin can take over this index, it must not get the A/B state of the deleted one
+                initToolsButtons();
                 int i = 0;
                 for (auto it = m_pluginButtons.begin(); it < m_pluginButtons.end(); it++) {
                     if (i++ == idx) {
@@ -834,7 +836,7 @@ void PluginEditor::showServerMenu() {
     if (m_processor.getClient().isReadyLockFree()) {
         m.addItem("Reload", [this] {
             traceScope();
-            m_processor.getClient().close();
+            m_processor.getClient().reconnect();
         });
         m.addSeparator();
     }
@@ -1006,7 +1008,7 @@ void PluginEditor::showServerMenu() {
             });
             srvMenu.addItem("Reconnect", [this] {
                 traceScope();
-                m_processor.getClient().close();
+                m_processor.getClient().reconnect();
             });
             subm.addSubMenu(s, srvMenu, true, nullptr, true, 0);
         } else {
@@ -1068,9 +1070,11 @@ void PluginEditor::showSettingsMenu() {
                 self == nullptr) {
                 return;
             }
-            m_processor.resetPresetDefault();
         }
-        m_processor.storePresetDefault();
+        if (!m_processor.storePresetDefault()) {
+            AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Error", "Failed to store the default preset!",
+                                             "OK");
+        }
     });
     subm.addItem("Reset Default", m_processor.hasDefaultPreset(), false, [this] {
         traceScope();
@@ -1101,11 +1105,12 @@ void PluginEditor::showSettingsMenu() {
                 file = file.withFileExtension(".preset");
             }
             // the native dialog already asked to overwrite
-            if (file.existsAsFile()) {
-                file.deleteFile();
+            if (m_processor.storePreset(file)) {
+                m_processor.setLastPresetSaveDir(file.getParentDirectory());
+            } else {
+                AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Error",
+                                                 "Failed to store preset " + file.getFullPathName() + "!", "OK");
             }
-            m_processor.storePreset(file);
-            m_processor.setLastPresetSaveDir(file.getParentDirectory());
         }
     });
     subm.addItem("Choose Preset Directory...", [this] {

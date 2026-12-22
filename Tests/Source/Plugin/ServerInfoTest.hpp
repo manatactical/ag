@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 
 #include "Utils.hpp"
+#include "PresetAndReplyTest.hpp"
 
 namespace e47 {
 

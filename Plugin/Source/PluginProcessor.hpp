@@ -401,9 +401,11 @@ class PluginProcessor : public AudioProcessor,
     String getPresetDir() const { return m_presetsDir; }
     void setPresetDir(const String& d) { m_presetsDir = d; }
     bool hasDefaultPreset() const { return m_defaultPreset.isNotEmpty() && File(m_defaultPreset).existsAsFile(); }
-    void storePreset(const File& file);
+    bool storePreset(const File& file);
+    static bool writePreset(const File& file, const json& j);
     bool loadPreset(const File& file);
-    void storePresetDefault();
+    bool storePresetDefault();
+    static File getNewDefaultPresetFile(const File& dir) { return dir.getNonexistentChildFile("Default", ".preset"); }
     void resetPresetDefault();
 
     enum TransferMode : int { TM_ALWAYS, TM_WHEN_PLAYING, TM_WITH_MIDI };

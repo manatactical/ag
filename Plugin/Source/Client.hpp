@@ -53,56 +53,43 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
         static Parameter fromJson(const json& j) {
             Parameter p;
-            p.idx = j["idx"].get<int>();
-            p.name = j["name"].get<std::string>();
-            p.defaultValue = j["defaultValue"].get<float>();
-            p.category = j["category"].get<AudioProcessorParameter::Category>();
-            p.label = j["label"].get<std::string>();
-            p.numSteps = j["numSteps"].get<int>();
-            p.isBoolean = j["isBoolean"].get<bool>();
-            p.isDiscrete = j["isDiscrete"].get<bool>();
-            p.isMeta = j["isMeta"].get<bool>();
-            p.isOrientInv = j["isOrientInv"].get<bool>();
-            String val;
-            if (j.find("minValue") != j.end()) {
-                val = j["minValue"].get<std::string>();
-                if (val.containsOnly("0123456789-.")) {
-                    p.range.start = val.getFloatValue();
-                }
+            p.idx = jsonGetValue(j, "idx", p.idx);
+            p.name = jsonGetValue(j, "name", p.name);
+            p.defaultValue = jsonGetValue(j, "defaultValue", p.defaultValue);
+            p.category = jsonGetValue(j, "category", p.category);
+            p.label = jsonGetValue(j, "label", p.label);
+            p.numSteps = jsonGetValue(j, "numSteps", p.numSteps);
+            p.isBoolean = jsonGetValue(j, "isBoolean", p.isBoolean);
+            p.isDiscrete = jsonGetValue(j, "isDiscrete", p.isDiscrete);
+            p.isMeta = jsonGetValue(j, "isMeta", p.isMeta);
+            p.isOrientInv = jsonGetValue(j, "isOrientInv", p.isOrientInv);
+            auto val = jsonGetValue(j, "minValue", String());
+            if (val.isNotEmpty() && val.containsOnly("0123456789-.")) {
+                p.range.start = val.getFloatValue();
             }
-            if (j.find("maxValue") != j.end()) {
-                val = j["maxValue"].get<std::string>();
-                if (val.containsOnly("0123456789-.")) {
-                    p.range.end = val.getFloatValue();
-                }
+            val = jsonGetValue(j, "maxValue", String());
+            if (val.isNotEmpty() && val.containsOnly("0123456789-.")) {
+                p.range.end = val.getFloatValue();
             }
             if (p.range.start >= p.range.end) {
                 p.range.start = 0.0;
                 p.range.end = 1.0;
             }
-            if (j.find("allValues") != j.end()) {
-                for (auto& s : j["allValues"]) {
-                    p.allValues.add(s.get<std::string>());
-                }
+            for (auto& s : jsonGetValue(j, "allValues", std::vector<std::string>())) {
+                p.allValues.add(s);
             }
             if (p.allValues.size() > 2) {
                 p.range.start = 0.0f;
                 p.range.end = p.allValues.size() - 1;
                 p.range.interval = 1.0 / p.allValues.size();
-            } else if (p.isDiscrete) {
+            } else if (p.isDiscrete && p.numSteps > 0) {
                 p.range.interval = 1.0 / p.numSteps;
                 if (p.numSteps == 2) {
                     p.isBoolean = true;
                 }
             }
-            if (j.find("automationSlot") != j.end()) {
-                p.automationSlot = j["automationSlot"].get<int>();
-            }
-            if (j.find("currentValue") != j.end()) {
-                p.currentValue = j["currentValue"].get<float>();
-            } else {
-                p.currentValue = p.defaultValue;
-            }
+            p.automationSlot = jsonGetValue(j, "automationSlot", p.automationSlot);
+            p.currentValue = jsonGetValue(j, "currentValue", p.defaultValue);
             return p;
         }
 
@@ -209,6 +196,8 @@ class Client : public Thread, public LogTag, public MouseListener, public KeyLis
 
     bool addPlugin(String id, StringArray& presets, ParameterByChannelList& params, bool& hasEditor, bool& scDisabled,
                    const String& settings, const String& layout, uint64 monoChannels, String& err);
+    // false with err set, if the reply of the server to AddPlugin is a failure or can not be used
+    static bool checkAddPluginResult(const json& j, String& err);
     void delPlugin(int idx);
     void editPlugin(int idx, int channel, int x, int y);
     void hidePlugin();

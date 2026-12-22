@@ -381,10 +381,33 @@ void PluginProcessor::setNumBuffers(int n) {
     }
 }
 
-void PluginProcessor::storePreset(const File& file) {
+bool PluginProcessor::storePreset(const File& file) {
     logln("storing preset " << file.getFullPathName());
-    auto j = getState(false);
-    configWriteFile(file.getFullPathName(), j);
+    if (!writePreset(file, getState(false))) {
+        logln("failed to store preset " << file.getFullPathName());
+        return false;
+    }
+    return true;
+}
+
+bool PluginProcessor::writePreset(const File& file, const json& j) {
+    // not File::replaceWithText: it ignores write errors and would move a truncated file over the preset
+    TemporaryFile tmp(file);
+    try {
+        FileOutputStream fos(tmp.getFile());
+        if (!fos.openedOk() || !fos.writeText(j.dump(4), false, false, "\n")) {
+            return false;
+        }
+        fos.flush();
+        if (fos.getStatus().failed()) {
+            return false;
+        }
+    } catch (const json::exception& e) {
+        setLogTagStatic("plugin");
+        logln("failed to serialize preset: " << e.what());
+        return false;
+    }
+    return tmp.overwriteTargetFileWithTemporary();
 }
 
 bool PluginProcessor::loadPreset(const File& file) {
@@ -407,15 +430,19 @@ bool PluginProcessor::loadPreset(const File& file) {
     return true;
 }
 
-void PluginProcessor::storePresetDefault() {
+bool PluginProcessor::storePresetDefault() {
     File d(m_presetsDir);
     if (!d.exists()) {
         d.createDirectory();
     }
-    File preset = d.getNonexistentChildFile("Default", "").withFileExtension(".preset");
-    storePreset(preset);
+    // the user has confirmed to replace a configured default, any other existing file has to stay
+    File preset = hasDefaultPreset() ? File(m_defaultPreset) : getNewDefaultPresetFile(d);
+    if (!storePreset(preset)) {
+        return false;
+    }
     m_defaultPreset = preset.getFullPathName();
     saveConfig();
+    return true;
 }
 
 void PluginProcessor::resetPresetDefault() {
@@ -2071,17 +2098,24 @@ void PluginProcessor::TrayConnection::messageReceived(const MemoryBlock& message
     PluginTrayMessage msg;
     msg.deserialize(message);
     if (msg.type == PluginTrayMessage::CHANGE_SERVER) {
-        m_processor->getClient().setServer(ServerInfo(msg.data["serverInfo"].get<std::string>()));
+        auto serverInfo = jsonGetValue(msg.data, "serverInfo", String());
+        if (serverInfo.isNotEmpty()) {
+            m_processor->getClient().setServer(ServerInfo(serverInfo));
+        }
     } else if (msg.type == PluginTrayMessage::GET_RECENTS) {
         logln("updating recents from tray");
         Array<ServerPlugin> recents;
-        for (auto& plugin : msg.data["recents"]) {
-            recents.add(ServerPlugin::fromString(plugin.get<std::string>()));
+        try {
+            for (auto& plugin : msg.data["recents"]) {
+                recents.add(ServerPlugin::fromString(plugin.get<std::string>()));
+            }
+        } catch (const json::exception& e) {
+            logln("invalid recents from tray: " << e.what());
         }
         std::lock_guard<std::mutex> lock(m_recentsMtx);
         m_recents.swapWith(recents);
     } else if (msg.type == PluginTrayMessage::RELOAD) {
-        m_processor->getClient().close();
+        m_processor->getClient().reconnect();
     }
 }
 
