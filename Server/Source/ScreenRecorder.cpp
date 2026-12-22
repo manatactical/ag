@@ -59,7 +59,8 @@ double ScreenRecorder::m_scale;
 int ScreenRecorder::m_quality;
 bool ScreenRecorder::m_downScale = false;
 
-int WEBP_QUALITY[3] = {4000, 8000, 16000};
+// ffmpeg divides these by 118 to get the WebP quality, 10620 is quality 90
+int WEBP_QUALITY[3] = {4000, 8000, 10620};
 int MJPEG_QUALITY[3] = {9000000, 14000000, 20000000};
 
 void avLog(void* avcl, int level, const char* fmt, va_list vl) {
