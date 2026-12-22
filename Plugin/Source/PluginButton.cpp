@@ -104,7 +104,8 @@ void PluginButton::paintButton(Graphics& g, bool shouldDrawButtonAsHighlighted, 
 void PluginButton::clicked(const ModifierKeys& modifiers) {
     auto area = getActivationArea(modifiers, getAreaType());
     // the context menu of a disabled button still offers to delete it
-    if (m_listener != nullptr && (m_enabled || area == PluginButton::DELETE || modifiers.isRightButtonDown())) {
+    if (m_listener != nullptr && (m_enabled || area == PluginButton::DELETE ||
+                                  (m_withExtraButtons && modifiers.isRightButtonDown()))) {
         m_listener->buttonClicked(this, modifiers, area);
     }
 }

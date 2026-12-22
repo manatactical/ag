@@ -63,9 +63,24 @@ class PluginEditor : public AudioProcessorEditor,
     std::atomic_bool m_wantsScreenUpdates{false};
     GenericEditor m_genericEditor;
     Viewport m_genericEditorView;
-    // the clicks are handled by mouseUp() of the editor, this makes the icons buttons for assistive technology
+    // the clicks are handled by mouseUp() of the editor, this makes the icons buttons for the keyboard and assistive
+    // technology
     struct IconButton : ImageComponent {
         std::function<void()> onPress;
+
+        IconButton() {
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+            setHasFocusOutline(true);
+        }
+
+        bool keyPressed(const KeyPress& key) override {
+            if (key == KeyPress::returnKey || key == KeyPress::spaceKey) {
+                onPress();
+                return true;
+            }
+            return false;
+        }
 
         std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
             return std::make_unique<AccessibilityHandler>(
