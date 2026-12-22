@@ -286,7 +286,18 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
     int nfds = 0;
     fd_set readfs;
     FD_ZERO(&readfs);
+    auto fitsFdSet = [](int sock) {
+#ifdef JUCE_WINDOWS
+        ignoreUnused(sock);  // FD_SET counts its entries there and drops what does not fit
+        return true;
+#else
+        return sock < FD_SETSIZE;  // the fd_set is a bitmap indexed by the descriptor
+#endif
+    };
     for (int sock : m_sockets) {
+        if (!fitsFdSet(sock)) {
+            continue;
+        }
         if (sock >= nfds) {
             nfds = sock + 1;
         }
@@ -297,7 +308,7 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
     int ret = select(nfds, &readfs, nullptr, nullptr, &tv);
     if (ret > 0) {
         for (int sock : m_sockets) {
-            if (FD_ISSET(sock, &readfs)) {
+            if (fitsFdSet(sock) && FD_ISSET(sock, &readfs)) {
                 switch (type) {
                     case SERVICE:
                         mdns_socket_listen(sock, m_buffer, m_bufferSize, callback, userData);
@@ -307,7 +318,6 @@ void mDNSConnector::readRecords(ReadType type, mdns_record_callback_fn callback,
                         break;
                 }
             }
-            FD_SET(sock, &readfs);
         }
     } else if (ret < 0) {
         Thread::sleep(100);
@@ -324,16 +334,17 @@ void mDNSConnector::close() {
 
 String mDNSConnector::getHostName() {
     String s = "localhost";
-    char hostname_buffer[256];
 #ifdef JUCE_WINDOWS
-    DWORD hostname_size = (DWORD)sizeof(hostname_buffer);
-    if (GetComputerNameA(hostname_buffer, &hostname_size)) {
+    wchar_t hostname_buffer[256];
+    DWORD hostname_size = (DWORD)numElementsInArray(hostname_buffer);
+    if (GetComputerNameW(hostname_buffer, &hostname_size)) {
         s = hostname_buffer;
     }
 #else
+    char hostname_buffer[256];
     size_t hostname_size = sizeof(hostname_buffer);
     if (gethostname(hostname_buffer, hostname_size) == 0) {
-        s = hostname_buffer;
+        s = String::fromUTF8(hostname_buffer);
     }
 #endif
     return s;

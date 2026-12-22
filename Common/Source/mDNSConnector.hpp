@@ -14,7 +14,7 @@
 #include "Utils.hpp"
 #include "mDNS.hpp"
 
-#define MDNS_TO_JUCE_STRING(s) String(s.str, s.length)
+#define MDNS_TO_JUCE_STRING(s) String::fromUTF8(s.str, (int)s.length)
 
 namespace e47 {
 

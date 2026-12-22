@@ -136,11 +136,11 @@ int ServiceResponder::handleRecord(int sock, const struct sockaddr* from, size_t
             txtInfoRecord << "INFO=" << j.dump();
 
             std::vector<const char*> txt_records = {txtInfoRecord.getCharPointer()};
-            std::vector<size_t> txt_lengths = {(size_t)txtInfoRecord.length()};
+            std::vector<size_t> txt_lengths = {txtInfoRecord.getNumBytesAsUTF8()};
 
             if (mdns_query_answer(sock, from, addrlen, m_sendBuffer, sizeof(m_sendBuffer), query_id,
-                                  service.getCharPointer(), (size_t)service.length(), m_hostname.getCharPointer(),
-                                  (size_t)m_hostname.length(), m_connector.getAddr4(), m_connector.getAddr6(),
+                                  service.getCharPointer(), service.getNumBytesAsUTF8(), m_hostname.toRawUTF8(),
+                                  m_hostname.getNumBytesAsUTF8(), m_connector.getAddr4(), m_connector.getAddr6(),
                                   (uint16_t)m_port, txt_records.data(), txt_lengths.data(), txt_records.size()) != 0) {
                 logln("failed to send mDNS answer: " << getLastErrorStr());
             }
