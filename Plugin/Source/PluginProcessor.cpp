@@ -328,7 +328,12 @@ void PluginProcessor::loadConfig(const json& j, bool isUpdate) {
     m_processingTraceTresholdMs = jsonGetValue(j, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
     m_client->LIVE_MODE = jsonGetValue(j, "LiveMode", m_client->LIVE_MODE.load());
 
-    int newBlockSize = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+    int newBlockSize = m_customBlockSize;
+    if (!m_bufferSizeByPlugin) {
+        newBlockSize = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+    } else if (!isUpdate) {
+        newBlockSize = m_customBlockSizeDefault;
+    }
     if (newBlockSize != m_customBlockSize) {
         m_customBlockSize = newBlockSize;
         if (isUpdate) {
@@ -1151,7 +1156,8 @@ bool PluginProcessor::setState(const json& j) {
     }
 
     if (m_bufferSizeByPlugin) {
-        m_customBlockSize = jsonGetValue(j, "CustomBlockSize", m_customBlockSize);
+        // only saved if set, the default for new instances must not change the latency of an existing session
+        m_customBlockSize = jsonGetValue(j, "CustomBlockSize", 0);
     }
 
     String requestedServer = activeServerStr;

@@ -161,7 +161,14 @@ class AudioStreamer : public Thread, public LogTagDelegate {
     // with silence, the sample count and with it the latency stays the same.
     void muteBuffered() {
         m_muteSamples = m_numBuffers * m_client->getSamplesPerBlock();
-        m_droppedMidi.clear();
+        // old notes must not start now, but a lost note-off would leave a note hanging
+        MidiBuffer keep;
+        for (auto ev : m_droppedMidi) {
+            if (!ev.getMessage().isNoteOn()) {
+                keep.addEvent(ev.data, ev.numBytes, 0);
+            }
+        }
+        m_droppedMidi.swapWith(keep);
     }
 
     bool send(AudioBuffer<T>& buffer, MidiBuffer& midi, AudioPlayHead::PositionInfo& posInfo) {
@@ -251,6 +258,16 @@ class AudioStreamer : public Thread, public LogTagDelegate {
                 m_readErrors++;
                 keepDroppedMidi(midi);
                 buffer.clear();
+                return false;
+            }
+
+            // the host went offline while the IO thread still waits for a late block, the socket is in use until then
+            while (m_ioThreadBusy && !m_error && isThreadRunning() && !threadShouldExit()) {
+                waitForIoThread();
+            }
+            if (m_error || threadShouldExit()) {
+                buffer.clear();
+                midi.clear();
                 return false;
             }
 

@@ -292,6 +292,17 @@ class AudioStreamerTest : public UnitTest {
             expect(Client::configFileChanged(file, stamp), "deleted");
         }
 
+        beginTest("The default block size is for new instances only");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            p.loadConfig(json{{"BufferSettingByPlugin", true}, {"CustomBlockSizeDefault", 2048}});
+            auto j = p.getState(false);
+            expectEquals(jsonGetValue(j, "CustomBlockSize", 0), 2048);
+            j.erase("CustomBlockSize");
+            expect(p.setState(j));
+            expect(!jsonHasValue(p.getState(false), "CustomBlockSize"), "an old session took the default");
+        }
+
         beginTest("Plugin Init");
 
         double sampleRate = 48000.0;
@@ -466,6 +477,40 @@ class AudioStreamerTest : public UnitTest {
             process(p, 0.0f, next);
             expect(waitFor([&] { return getNotes().size() >= 3; }, 2000), "notes lost");
             expect(getNotes() == std::vector<int>({1060, 60, 1061}), "notes out of order");
+        }
+
+        beginTest("A dropped note-off survives a transfer pause");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            connect(p, 0, true);
+            resetSeen();
+            m_replyDelayMs = 300;
+            process(p, 0.0f);
+            MidiBuffer on, off, next;
+            on.addEvent(MidiMessage::noteOn(1, 60, (uint8)100), 0);
+            off.addEvent(MidiMessage::noteOff(1, 60), 0);
+            next.addEvent(MidiMessage::noteOn(1, 61, (uint8)100), 0);
+            process(p, 0.0f, on);
+            process(p, 0.0f, off);
+            p.setTransferMode(PluginProcessor::TM_WHEN_PLAYING);
+            process(p, 0.0f);
+            p.setTransferMode(PluginProcessor::TM_ALWAYS);
+            Thread::sleep(600);
+            process(p, 0.0f, next);
+            expect(waitFor([&] { return getNotes().size() >= 2; }, 2000), "note-off lost");
+            expect(getNotes() == std::vector<int>({60, 1061}), "wrong notes");
+        }
+
+        beginTest("Going offline waits for the late real-time block");
+        {
+            PluginProcessor p(AudioProcessor::wrapperType_Undefined);
+            connect(p, 0, true);
+            m_replyDelayMs = 300;
+            process(p, 1.0f);
+            p.setNonRealtime(true);
+            for (int i = 2; i < 6; i++) {
+                expectEquals(process(p, (float)i), (float)i);
+            }
         }
 
         beginTest("Real-time, a late reply is never taken for a later block");

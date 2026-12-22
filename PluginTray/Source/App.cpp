@@ -326,7 +326,7 @@ void App::Server::checkConnections() {
 void App::handleMessage(const PluginTrayMessage& msg, Connection& sender) {
     if (msg.type == PluginTrayMessage::UPDATE_RECENTS && jsonHasValue(msg.data, "plugin")) {
         auto srv = getServerString(&sender);
-        auto plugin = ServerPlugin::fromString(msg.data["plugin"].get<std::string>());
+        auto plugin = ServerPlugin::fromString(jsonGetValue(msg.data, "plugin", String()));
         auto& recents = m_recents[srv];
         if (recents.indexOf(plugin) != 0) {
             // a reused one moves to the front

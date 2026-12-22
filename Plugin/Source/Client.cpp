@@ -53,6 +53,7 @@ void Client::run() {
     MessageFactory msgFactory(this);
 #ifndef AG_UNIT_TESTS
     std::pair<int64, int64> cfgStamp;
+    int cfgRetries = 0;
 #endif
     while (!threadShouldExit()) {
         purgeRetiredStreamers();
@@ -61,8 +62,11 @@ void Client::run() {
         File cfgFile(Defaults::getConfigFileName(Defaults::ConfigPlugin));
         if (configFileChanged(cfgFile, cfgStamp)) {
             auto cfg = configParseFile(cfgFile.getFullPathName());
-            if (cfg.empty()) {
-                cfgStamp = {};  // missing or broken, keep looking at it on every round
+            // the file could be locked or half written, but a broken one stays broken until it changes
+            if (cfg.empty() && ++cfgRetries < 5) {
+                cfgStamp = {};
+            } else {
+                cfgRetries = 0;
             }
             int newNum;
             if (!jsonGetValue(cfg, "BufferSettingByPlugin", false)) {
@@ -144,8 +148,13 @@ void Client::run() {
 
         // requests of the message thread, which must not wait for the server
         if (isReadyLockFree()) {
-            if (m_hideRequested.exchange(false)) {
-                hidePlugin();
+            if (m_hideRequested) {
+                Message<HidePlugin> msg(this);
+                // take the request under the lock, editPlugin() could open an editor in between otherwise
+                LockByID lock(*this, HIDEPLUGIN);
+                if (m_hideRequested.exchange(false)) {
+                    msg.send(m_cmdOut.get());
+                }
             }
             if (m_settingsFetchRequested.exchange(false)) {
                 m_processor->fetchPluginSettings();

@@ -92,7 +92,9 @@ class ServerPlugin {
                           jsonGetValue(j, "isInstrument", false), {});
         if (jsonHasValue(j, "layouts")) {
             for (auto& jlayout : j["layouts"]) {
-                plug.m_layouts.add(jlayout.get<std::string>());
+                if (jlayout.is_string()) {
+                    plug.m_layouts.add(jlayout.get<std::string>());
+                }
             }
         }
         return plug;

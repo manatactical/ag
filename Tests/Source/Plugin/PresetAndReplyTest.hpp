@@ -50,6 +50,10 @@ class PresetAndReplyTest : UnitTest {
         String err;
         expect(Client::checkAddPluginResult({{"success", true}, {"channelInstances", 2}}, err));
 
+        beginTest("a malformed plugin layout is skipped");
+        expectEquals(ServerPlugin::fromString("{\"layouts\":[1,\"Stereo\",null]}").getLayouts().joinIntoString(","),
+                     String("Stereo"));
+
         beginTest("malformed parameters fall back to defaults");
         for (auto* param : {"{}", "null", "1", "{\"idx\":\"a\",\"allValues\":[1],\"numSteps\":0,\"isDiscrete\":true}"}) {
             auto p = Client::Parameter::fromJson(json::parse(param));
