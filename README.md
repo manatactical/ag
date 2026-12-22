@@ -75,8 +75,10 @@ server ID 1 and up) from `%APPDATA%\AudioGridder` on Windows and from
 - `AllowedHosts`: list of client addresses that may connect, `*` and `?` are
   wildcards, for example `["192.168.1.*"]`. Empty (default) allows every
   address, the local machine is always allowed. Also in the server settings.
-- `LoadPluginTimeoutMS`: how long loading a plugin may take, in milliseconds
-  (default 15000, minimum 5000).
+- `LoadPluginTimeoutMS`: how long loading a plugin may take with per-plugin
+  isolation, in milliseconds (default 15000, minimum 5000). The DAW plugin has
+  its own setting with the same name and default in its config file. For plugins
+  that load slowly raise both, the shorter one wins.
 - `ClipboardSync`: send text copied on the server to the client while a plugin
   editor is open (default `true`). Also in the server settings.
 
