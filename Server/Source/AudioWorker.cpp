@@ -122,6 +122,9 @@ void AudioWorker::run() {
                 if (neededChannels > bufferChannels) {
                     logln("error processing audio message: buffer has not enough channels: needed channels is "
                           << neededChannels << ", but buffer has " << bufferChannels);
+                    // ends the worker, the client must not be left with a silent chain
+                    m_error = "not enough channels";
+                    m_wasOk = false;
                     m_chain->releaseResources();
                     m_socket->close();
                     break;

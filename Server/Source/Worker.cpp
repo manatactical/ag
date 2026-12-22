@@ -132,7 +132,10 @@ void Worker::run() {
         m_audio->init(std::move(sock), m_cfg);
         auto opts =
             RealtimeOptions().withProcessingTimeMs(jmax(1.0, m_cfg.samplesPerBlock / m_cfg.sampleRate * 1000 - 1));
-        m_audio->startRealtimeThread(opts);
+        if (!m_audio->startRealtimeThread(opts)) {
+            logln("failed to start the realtime audio thread, falling back to a normal thread");
+            m_audio->startThread();
+        }
     } else {
         logln("failed to establish audio connection");
         // without audio there is no processor chain, the command handlers can't run
@@ -399,6 +402,8 @@ void Worker::handleMessage(std::shared_ptr<Message<DelPlugin>> msg) {
         m_screen->hideEditor();
         m_clipboardTracker->stop();
         m_activeEditorIdx = -1;
+    } else if (idx >= 0 && idx < m_activeEditorIdx) {
+        m_activeEditorIdx--;
     }
     m_audio->delPlugin(idx);
     // send new updated latency samples back
@@ -412,7 +417,13 @@ void Worker::handleMessage(std::shared_ptr<Message<EditPlugin>> msg) {
         if (auto srv = getApp()->getServer()) {
             srv->sandboxShowEditor();
             m_screen->showEditor(getThreadId(), proc, pDATA(msg)->channel, pDATA(msg)->x, pDATA(msg)->y,
-                                 [this, idx] { sendHideEditor(idx); });
+                                 // the index can change while the editor is open
+                                 [this] {
+                                     int activeIdx = m_activeEditorIdx;
+                                     if (activeIdx > -1) {
+                                         sendHideEditor(activeIdx);
+                                     }
+                                 });
             m_activeEditorIdx = idx;
             if (srv->getScreenLocalMode()) {
                 runOnMsgThreadAsync([this] { getApp()->addKeyListener(getThreadId(), m_keyWatcher.get()); });
@@ -530,7 +541,17 @@ void Worker::handleMessage(std::shared_ptr<Message<UnbypassPlugin>> msg) {
 
 void Worker::handleMessage(std::shared_ptr<Message<ExchangePlugins>> msg) {
     traceScope();
-    m_audio->exchangePlugins(pDATA(msg)->idxA, pDATA(msg)->idxB);
+    int idxA = pDATA(msg)->idxA;
+    int idxB = pDATA(msg)->idxB;
+    m_audio->exchangePlugins(idxA, idxB);
+    // the chain ignores invalid indexes
+    if (nullptr != m_audio->getProcessor(idxA) && nullptr != m_audio->getProcessor(idxB)) {
+        if (m_activeEditorIdx == idxA) {
+            m_activeEditorIdx = idxB;
+        } else if (m_activeEditorIdx == idxB) {
+            m_activeEditorIdx = idxA;
+        }
+    }
 }
 
 void Worker::handleMessage(std::shared_ptr<Message<RecentsList>> msg) {

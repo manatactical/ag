@@ -828,6 +828,10 @@ void App::hideSplashWindow(int wait) {
     traceScope();
     // m_splashWindow belongs to the message thread
     runOnMsgThreadAsync([this, wait] {
+    // already hidden or fading out
+    if (nullptr == m_splashWindow) {
+        return;
+    }
     auto ptrcpy = m_splashWindow;
     m_splashWindow.reset();
     m_splashHider.fn = [this, ptrcpy, wait] {
