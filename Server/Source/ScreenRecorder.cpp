@@ -112,11 +112,7 @@ void ScreenRecorder::initialize(ScreenRecorder::EncoderMode encMode, EncoderQual
         return;
     }
 
-    if (auto disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
-        m_scale = disp->scale;
-    } else {
-        m_scale = 1.0;
-    }
+    updateScale();
 
     avdevice_register_all();
 
@@ -141,6 +137,12 @@ void ScreenRecorder::initialize(ScreenRecorder::EncoderMode encMode, EncoderQual
     }
 
     m_initialized = true;
+}
+
+// the DPI setting can change while the server runs
+void ScreenRecorder::updateScale() {
+    auto disp = Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    m_scale = nullptr != disp ? disp->scale : 1.0;
 }
 
 ScreenRecorder::ScreenRecorder() : LogTag("screenrec") { traceScope(); }
@@ -226,6 +228,7 @@ void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn
     {
         std::lock_guard<std::mutex> lock(m_startStopMtx);
 
+        updateScale();
         m_captureRect = rect * m_scale;
         m_owner = owner;
 
@@ -294,6 +297,8 @@ void ScreenRecorder::resume(juce::Rectangle<int> rect) {
     }
 
     m_threadRunning = true;
+
+    updateScale();
 
     m_thread = std::make_unique<std::thread>([this, rect] {
         Thread::setCurrentThreadName("ScreenRecorder");
