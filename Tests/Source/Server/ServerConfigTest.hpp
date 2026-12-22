@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 
 #include "Server.hpp"
+#include "MouseButtonsTest.hpp"
 
 namespace e47 {
 
@@ -96,7 +97,87 @@ class ServerConfigTest : UnitTest {
                 expectEquals(srv.getLoadPluginTimeout(), 5000);
             }
 
+            beginTest("entries that are not strings and an out of range quality do not break the config");
+
+            configWriteFile(file.getFullPathName(), {{"ScreenCapturingOff", true},
+                                                     {"ScreenCapturingFFmpegQual", 17},
+                                                     {"VST3Folders", {1, "/vst3", nullptr}},
+                                                     {"VST2Folders", {true}},
+                                                     {"LV2Folders", {json::object()}},
+                                                     {"ExcludePlugins", {2, "some plugin"}}});
+            {
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                expectEquals((int)srv.getScreenCapturingFFmpegQuality(), (int)ScreenRecorder::ENC_QUALITY_HIGH);
+                expect(srv.getExcludeList() == std::set<String>{"some plugin"});
+            }
+
+            beginTest("a re-enabled plugin that fails stays excluded after a reload");
+
+            // no formats, so no installed plugin gets scanned
+            configWriteFile(file.getFullPathName(), {{"ScreenCapturingOff", true},
+                                                     {"AU", false},
+                                                     {"VST", false},
+                                                     {"VST2", false},
+                                                     {"LV2", false},
+                                                     {"ExcludePlugins", {"/broken.vst3"}}});
+            {
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                srv.setPluginExcluded("/broken.vst3", false);
+                srv.saveConfig();
+                srv.addPlugins({"/broken.vst3"}, nullptr);
+                // a second call while the first one runs
+                srv.addPlugins({"/broken.vst3"}, nullptr);
+                for (int i = 0; i < 500 && srv.getExcludeList().empty(); i++) {
+                    Thread::sleep(10);
+                }
+            }
+            {
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                expect(srv.getExcludeList().count("/broken.vst3") == 1);
+            }
+
             file.deleteFile();
+        }
+
+        beginTest("config migration");
+        {
+            TemporaryFile tmp;
+            auto dir = tmp.getFile();
+            dir.createDirectory();
+            auto from = dir.getChildFile("old");
+            auto to = dir.getChildFile("new/cfg");
+
+            from.replaceWithText("old");
+            Defaults::migrateConfigFile(from, to);
+            expectEquals(to.loadFileAsString(), String("old"));
+            expect(!from.exists());
+
+            from.replaceWithText("older");
+            Defaults::migrateConfigFile(from, to);
+            expectEquals(to.loadFileAsString(), String("old"));
+            expect(from.existsAsFile());
+
+            // the target directory is a file, the copy fails
+            Defaults::migrateConfigFile(from, to.getChildFile("cfg"));
+            expectEquals(from.loadFileAsString(), String("older"));
+
+            dir.deleteRecursively();
+
+            // only server 0 takes over the old file, never touch files the user has
+            File oldCfg(Defaults::SERVER_CONFIG_FILE_OLD);
+            File cfg0(String(Defaults::SERVER_CONFIG_FILE).replace("{id}", ""));
+            if (!oldCfg.exists() && !cfg0.exists()) {
+                oldCfg.replaceWithText("old");
+                Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", "999"}});
+                expect(oldCfg.existsAsFile());
+                Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", "0"}});
+                expectEquals(cfg0.loadFileAsString(), String("old"));
+                expect(!oldCfg.exists());
+                cfg0.deleteFile();
+            }
         }
 
         beginTest("sandbox socket paths differ per server ID");

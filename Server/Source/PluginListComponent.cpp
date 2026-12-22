@@ -187,9 +187,9 @@ class PluginListComponent::TableModel : public TableListBoxModel {
 };
 
 PluginListComponent::PluginListComponent(AudioPluginFormatManager& manager, KnownPluginList& listToEdit,
-                                         std::set<String>& exList, const File& deadMansPedal)
+                                         const std::set<String>& exList, const File& deadMansPedal)
     : m_formatManager(manager), m_list(listToEdit), m_excludeList(exList), m_deadMansPedalFile(deadMansPedal) {
-    m_tableModel.reset(new TableModel(*this, listToEdit, exList));
+    m_tableModel.reset(new TableModel(*this, listToEdit, m_excludeList));
 
     TableHeaderComponent& header = m_table.getHeader();
 
@@ -228,6 +228,9 @@ void PluginListComponent::changeListenerCallback(ChangeBroadcaster*) {
 }
 
 void PluginListComponent::updateList() {
+    if (auto srv = getApp()->getServer()) {
+        m_excludeList = srv->getExcludeList();
+    }
     m_table.updateContent();
     m_table.repaint();
 }
@@ -246,16 +249,19 @@ void PluginListComponent::removeMissingPlugins() {
 
 void PluginListComponent::removePluginItems(const std::vector<int> indexes) {
     auto types = m_list.getTypes();
+    auto srv = getApp()->getServer();
 
     for (int index : indexes) {
         if (index < types.size()) {
             auto p = types[index];
-            m_excludeList.insert(p.fileOrIdentifier);
+            if (nullptr != srv) {
+                srv->setPluginExcluded(p.fileOrIdentifier, true);
+            }
             m_list.removeType(p);
         }
     }
 
-    if (auto srv = getApp()->getServer()) {
+    if (nullptr != srv) {
         srv->saveConfig();
     }
 }
@@ -279,17 +285,17 @@ void PluginListComponent::addPluginItems(const std::vector<int> indexes) {
         }
     }
 
-    for (auto& name : names) {
-        m_excludeList.erase(name);
-    }
-
     if (auto srv = getApp()->getServer()) {
+        for (auto& name : names) {
+            srv->setPluginExcluded(name, false);
+        }
         srv->saveConfig();
-        srv->addPlugins(names, [this, names](bool success, const String& name) {
-            if (!success) {
-                m_excludeList.insert(name);
+        srv->addPlugins(names, [safeThis = SafePointer<PluginListComponent>(this)] {
+            if (nullptr != safeThis) {
+                safeThis->updateList();
             }
         });
+        updateList();
     }
 }
 

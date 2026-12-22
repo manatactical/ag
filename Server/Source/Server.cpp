@@ -196,6 +196,7 @@ void Server::loadConfig() {
                                  : m_sandboxMode == SANDBOX_PLUGIN ? "plugin isolation"
                                                                    : "disabled"));
     m_sandboxLogAutoclean = jsonGetValue(cfg, "SandboxLogAutoclean", m_sandboxLogAutoclean);
+    std::lock_guard<std::mutex> lock(m_pluginExcludeMtx);
     m_pluginExclude.clear();
     if (jsonHasValue(cfg, "ExcludePlugins")) {
         for (auto& s : cfg["ExcludePlugins"]) {
@@ -208,6 +209,8 @@ void Server::loadConfig() {
 
 void Server::saveConfig() {
     traceScope();
+    // also serializes the writes of the UI and the scan of added plugins
+    std::lock_guard<std::mutex> lock(m_pluginExcludeMtx);
     json j;
     j["Tracer"] = Tracer::isEnabled();
     j["Logger"] = Logger::isEnabled();
@@ -485,6 +488,8 @@ Server::~Server() {
     traceScope();
 
     stopAsyncFunctors();
+    signalThreadShouldExit();
+    m_addPluginsPool.removeAllJobs(true, -1);
 
     if (m_sandboxModeRuntime == SANDBOX_NONE) {
         m_masterSocket.close();
@@ -519,6 +524,9 @@ void Server::shutdown() {
     }
 
     signalThreadShouldExit();
+
+    // the scan of added plugins stops at its next step once the server is signaled
+    m_addPluginsPool.removeAllJobs(true, -1);
 
     logln("thread signaled");
 }
@@ -587,6 +595,7 @@ bool Server::shouldExclude(const String& name, const String& id, const std::vect
         }
         return true;
     } else {
+        std::lock_guard<std::mutex> lock(m_pluginExcludeMtx);
         for (auto& excl : m_pluginExclude) {
             if (id == excl) {
                 return true;
@@ -596,26 +605,30 @@ bool Server::shouldExclude(const String& name, const String& id, const std::vect
     return false;
 }
 
-void Server::addPlugins(const std::vector<String>& names, std::function<void(bool, const String&)> fn) {
+void Server::addPlugins(const std::vector<String>& names, std::function<void()> onDone) {
     traceScope();
-    std::thread([this, names, fn] {
+    m_addPluginsPool.addJob([this, names, onDone] {
         traceScope();
         scanForPlugins(names);
-        saveConfig();
-        saveKnownPluginList();
-        if (fn) {
-            for (auto& name : names) {
-                bool found = false;
-                for (auto& p : m_pluginList.getTypes()) {
-                    if (!name.compare(p.fileOrIdentifier)) {
-                        found = true;
-                        break;
-                    }
+        auto types = m_pluginList.getTypes();
+        for (auto& name : names) {
+            bool found = false;
+            for (auto& p : types) {
+                if (!name.compare(p.fileOrIdentifier)) {
+                    found = true;
+                    break;
                 }
-                fn(found, name);
+            }
+            if (!found) {
+                setPluginExcluded(name, true);
             }
         }
-    }).detach();
+        saveConfig();
+        saveKnownPluginList();
+        if (onDone) {
+            MessageManager::callAsync(onDone);
+        }
+    });
 }
 
 bool Server::scanPlugin(const String& id, const String& format, int srvId, bool secondRun) {
@@ -947,7 +960,7 @@ void Server::scanForPlugins(const std::vector<String>& include) {
     }
 #endif
 
-    std::set<String> neverSeenList = m_pluginExclude;
+    std::set<String> neverSeenList = getExcludeList();
     std::set<String> newBlacklistedPlugins;
 
     loadKnownPluginList();
@@ -1081,10 +1094,13 @@ void Server::scanForPlugins(const std::vector<String>& include) {
 
     m_pluginList.sort(KnownPluginList::sortAlphabetically, true);
 
-    getApp()->setSplashInfo("Scanning finished.");
+    // there is no app in the tests
+    if (auto app = getApp()) {
+        app->setSplashInfo("Scanning finished.");
+    }
 
     for (auto& name : neverSeenList) {
-        m_pluginExclude.erase(name);
+        setPluginExcluded(name, false);
     }
     logln("scan for plugins finished.");
 

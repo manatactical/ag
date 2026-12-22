@@ -134,8 +134,20 @@ class Server : public Thread, public LogTag {
 
     bool shouldExclude(const String& name, const String& id);
     bool shouldExclude(const String& name, const String& id, const std::vector<String>& include);
-    auto& getExcludeList() { return m_pluginExclude; }
-    void addPlugins(const std::vector<String>& names, std::function<void(bool, const String&)> fn);
+    std::set<String> getExcludeList() {
+        std::lock_guard<std::mutex> lock(m_pluginExcludeMtx);
+        return m_pluginExclude;
+    }
+    void setPluginExcluded(const String& id, bool excluded) {
+        std::lock_guard<std::mutex> lock(m_pluginExcludeMtx);
+        if (excluded) {
+            m_pluginExclude.insert(id);
+        } else {
+            m_pluginExclude.erase(id);
+        }
+    }
+    // scans in the background, plugins that fail are excluded again, onDone runs on the message thread
+    void addPlugins(const std::vector<String>& names, std::function<void()> onDone);
 
     static void loadKnownPluginList(KnownPluginList& plist, json& playouts, int srvId);
     static void saveKnownPluginList(KnownPluginList& plist, json& playouts, int srvId);
@@ -209,6 +221,8 @@ class Server : public Thread, public LogTag {
     json m_jpluginLayouts;
     std::unordered_map<String, Array<AudioProcessor::BusesLayout>> m_pluginLayouts;
     std::set<String> m_pluginExclude;
+    std::mutex m_pluginExcludeMtx;  // the UI and the scan of added plugins use the exclude list
+    ThreadPool m_addPluginsPool{1};
     bool m_enableAU = true;
     bool m_enableVST3 = true;
     bool m_enableVST2 = true;

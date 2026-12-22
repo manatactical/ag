@@ -18,7 +18,7 @@ namespace e47 {
 class PluginListComponent : public Component, public FileDragAndDropTarget, private ChangeListener {
   public:
     PluginListComponent(AudioPluginFormatManager& formatManager, KnownPluginList& listToRepresent,
-                        std::set<String>& exList, const File& deadMansPedalFile);
+                        const std::set<String>& exList, const File& deadMansPedalFile);
     ~PluginListComponent() override;
 
     PopupMenu createMenuForRow(int rowNumber);
@@ -26,7 +26,7 @@ class PluginListComponent : public Component, public FileDragAndDropTarget, priv
   private:
     AudioPluginFormatManager& m_formatManager;
     KnownPluginList& m_list;
-    std::set<String>& m_excludeList;
+    std::set<String> m_excludeList;  // a copy of the server's list, refreshed by updateList()
     File m_deadMansPedalFile;
     TableListBox m_table;
     String m_dialogTitle, m_dialogText;
