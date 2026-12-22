@@ -1295,18 +1295,21 @@ void Processor::getStateInformation(String& settings) {
             c->getStateInformation(settings);
         }
     } else {
-        StringArray saSettings;
+        // no value for a channel without a plugin, as an empty block does not encode to an empty string
+        std::vector<std::optional<MemoryBlock>> blocks;
         runOnMsgThreadSync([&] {
             for (int ch = 0; ch < m_channels; ch++) {
+                auto& block = blocks.emplace_back();
                 if (auto p = getPlugin(ch)) {
-                    MemoryBlock block;
-                    p->getStateInformation(block);
-                    saSettings.add(block.toBase64Encoding());
-                } else {
-                    saSettings.add("");
+                    p->getStateInformation(block.emplace());
                 }
             }
         });
+        // encoding can take a while for large states, keep it off the message thread
+        StringArray saSettings;
+        for (auto& block : blocks) {
+            saSettings.add(block ? block->toBase64Encoding() : String());
+        }
         settings = saSettings.joinIntoString("|");
     }
 }

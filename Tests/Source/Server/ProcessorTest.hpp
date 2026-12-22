@@ -15,6 +15,28 @@
 
 namespace e47 {
 
+// only has a state, "abc"
+class FakeStatePlugin : public AudioPluginInstance {
+  public:
+    void fillInPluginDescription(PluginDescription&) const override {}
+    const String getName() const override { return "fake"; }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
+    void processBlock(AudioBuffer<float>&, MidiBuffer&) override {}
+    double getTailLengthSeconds() const override { return 0.0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const String&) override {}
+    void getStateInformation(MemoryBlock& block) override { block.append("abc", 3); }
+    void setStateInformation(const void*, int) override {}
+};
+
 // no plugins needed, so this runs everywhere
 class ProcessorParamTest : UnitTest {
   public:
@@ -24,6 +46,7 @@ class ProcessorParamTest : UnitTest {
         runParamChanges();
         runChainIndex();
         runBypassDelay();
+        runState();
     }
 
   private:
@@ -79,6 +102,22 @@ class ProcessorParamTest : UnitTest {
 
         expectEquals(procs[1]->m_chainIdx, 0);
         expectEquals(procs[2]->m_chainIdx, 1);
+    }
+
+    void runState() {
+        beginTest("State has one part per channel, empty without a plugin");
+
+        auto chain = createChain();
+        auto proc = std::make_shared<Processor>(*chain, "VST3-0", 48000.0, 512);
+        proc->m_channels = 3;
+        proc->m_plugins = {std::make_shared<FakeStatePlugin>(), nullptr, std::make_shared<FakeStatePlugin>()};
+
+        String settings;
+        proc->getStateInformation(settings);
+
+        auto part = MemoryBlock("abc", 3).toBase64Encoding();
+        expectEquals(settings, part + "||" + part);
+        proc->m_plugins.clear();
     }
 
     void runBypassDelay() {
