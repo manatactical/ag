@@ -23,6 +23,9 @@ std::shared_ptr<Image> ImageReader::read(const char* data, size_t size) {
     std::shared_ptr<Image> img;
     if (size > 4 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F') {
         img = readWebP(reinterpret_cast<const uint8_t*>(data), size);
+    } else if (auto dim = getImageSize(reinterpret_cast<const uint8_t*>(data), size);
+               dim.x <= 0 || dim.y <= 0 || dim.x > MAX_DIMENSION || dim.y > MAX_DIMENSION) {
+        // the JUCE decoders allocate what the header says, so check it first
     } else if (size > 3 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
         img = std::make_shared<Image>(PNGImageFormat::loadFrom(data, size));
         if (img->isValid() && nullptr != m_image && m_image->getBounds() == img->getBounds()) {
@@ -42,6 +45,36 @@ std::shared_ptr<Image> ImageReader::read(const char* data, size_t size) {
 
     m_image = img;
     return img;
+}
+
+Point<int> ImageReader::getImageSize(const uint8_t* data, size_t size) {
+    if (size >= 24 && memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0 && memcmp(data + 12, "IHDR", 4) == 0) {
+        // values above INT_MAX become negative, which gets rejected as well
+        return {(int)ByteOrder::bigEndianInt(data + 16), (int)ByteOrder::bigEndianInt(data + 20)};
+    }
+    if (size < 2 || data[0] != 0xff || data[1] != 0xd8) {
+        return {};
+    }
+    // walk the JPEG segments up to the frame header, giving up on anything unusual
+    size_t pos = 2;
+    while (pos + 4 <= size && data[pos] == 0xff) {
+        auto marker = data[pos + 1];
+        if (marker == 0xff) {  // fill byte
+            pos++;
+            continue;
+        }
+        if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xda)) {
+            break;
+        }
+        if (marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) {
+            if (pos + 9 > size) {
+                break;
+            }
+            return {ByteOrder::bigEndianShort(data + pos + 7), ByteOrder::bigEndianShort(data + pos + 5)};
+        }
+        pos += 2 + (size_t)ByteOrder::bigEndianShort(data + pos + 2);
+    }
+    return {};
 }
 
 std::shared_ptr<Image> ImageReader::readWebP(const uint8_t* data, size_t size) {

@@ -74,6 +74,31 @@ class ImageReaderTest : public UnitTest {
             expect(second->getPixelAt(1, 1) == Colours::blue);
             expect(second->getPixelAt(0, 0) == Colours::red);
         }
+
+        beginTest("frames with a too large size in the header are rejected before decoding");
+        auto sizeOf = [](const void* d, size_t s) {
+            return ImageReader::getImageSize(static_cast<const uint8_t*>(d), s);
+        };
+        expect(sizeOf(pngFull.getData(), pngFull.getSize()) == Point<int>(4, 4));
+        const uint8_t hugePng[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0,    0,    0, 13,
+                                   'I',  'H', 'D', 'R', 0,    1,    0,    0,    0x7f, 0xff, 0, 0};
+        expect(sizeOf(hugePng, sizeof(hugePng)) == Point<int>(65536, 0x7fff0000));
+        expect(sizeOf(hugePng, sizeof(hugePng) - 1) == Point<int>());
+        expect(nullptr == reader.read(reinterpret_cast<const char*>(hugePng), sizeof(hugePng)));
+
+        MemoryOutputStream jpeg;
+        JPEGImageFormat().writeImageToStream(Image(Image::RGB, 40, 24, true), jpeg);
+        expect(sizeOf(jpeg.getData(), jpeg.getDataSize()) == Point<int>(40, 24));
+        for (size_t len = 0; len < jpeg.getDataSize(); len++) {
+            // every truncated header is either unknown or right
+            MemoryBlock cut(jpeg.getData(), len);
+            auto dim = sizeOf(cut.getData(), len);
+            expect(dim == Point<int>() || dim == Point<int>(40, 24));
+        }
+        expect(nullptr != reader.read(static_cast<const char*>(jpeg.getData()), jpeg.getDataSize()));
+        const uint8_t hugeJpeg[] = {0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0xff, 0xff, 0xff, 0xff};
+        expect(sizeOf(hugeJpeg, sizeof(hugeJpeg)) == Point<int>(65535, 65535));
+        expect(nullptr == reader.read(reinterpret_cast<const char*>(hugeJpeg), sizeof(hugeJpeg)));
     }
 };
 

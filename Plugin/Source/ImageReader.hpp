@@ -25,6 +25,9 @@ class ImageReader : public LogTagDelegate {
     // to the message thread without copying. Returns nullptr if the frame can't be decoded.
     std::shared_ptr<Image> read(const char* data, size_t size);
 
+    // The size in the header of a PNG or JPEG frame, {0, 0} if there is none
+    static Point<int> getImageSize(const uint8_t* data, size_t size);
+
   private:
     std::shared_ptr<Image> m_image;
 
