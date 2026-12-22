@@ -168,6 +168,7 @@ class Server : public Thread, public LogTag {
 
     double getProcessingTraceTresholdMs() const { return m_processingTraceTresholdMs; }
     void setProcessingTraceTresholdMs(double d) { m_processingTraceTresholdMs = d; }
+    int getLoadPluginTimeout() const { return m_loadPluginTimeoutMS; }
 
     template <typename T>
     inline T getOpt(const String& name, T def) const {
@@ -235,6 +236,7 @@ class Server : public Thread, public LogTag {
     SandboxMode m_sandboxMode = SANDBOX_CHAIN, m_sandboxModeRuntime = SANDBOX_NONE;
     bool m_sandboxLogAutoclean = true;
     double m_processingTraceTresholdMs = 0.0;
+    int m_loadPluginTimeoutMS = Defaults::DEFAULT_LOAD_PLUGIN_TIMEOUT;
 
     SafeHashMap<String, std::shared_ptr<SandboxMaster>> m_sandboxes;
 
@@ -292,7 +294,7 @@ class Server : public Thread, public LogTag {
     void processScanResults(int id, std::set<String>& newBlacklistedPlugins);
 
     void loadKnownPluginList();
-    bool parsePluginLayouts(const String& id = {});
+    void parsePluginLayouts(const String& id = {});
 
     // returns PID and name of the processes that hold the server port
     std::vector<std::pair<int, String>> findPortHolders();

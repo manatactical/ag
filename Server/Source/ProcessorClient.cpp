@@ -98,8 +98,12 @@ bool ProcessorClient::isOk() {
     }
 
     {
-        std::lock_guard<std::mutex> lock(m_audioMtx);
-        ok = ok && nullptr != m_sockAudio && m_sockAudio->isConnected();
+        // processBlockInternal holds the lock while it waits for a slow sandbox (which implies a connected socket),
+        // don't stall the callers for that long
+        std::unique_lock<std::mutex> lock(m_audioMtx, std::try_to_lock);
+        if (lock.owns_lock()) {
+            ok = ok && nullptr != m_sockAudio && m_sockAudio->isConnected();
+        }
     }
 
     return ok;
@@ -107,7 +111,8 @@ bool ProcessorClient::isOk() {
 
 int ProcessorClient::getWorkerPort() {
     std::lock_guard<std::mutex> lock(m_workerPortsMtx);
-    int port = Defaults::SANDBOX_PLUGIN_PORT;
+    // without unix sockets only the port keeps the sandboxes of different server IDs apart
+    int port = Defaults::SANDBOX_PLUGIN_PORT + (getServerId() % 90) * 100;
     while (m_workerPorts.count(port) > 0) {
         port++;
     }
@@ -118,6 +123,17 @@ int ProcessorClient::getWorkerPort() {
 void ProcessorClient::removeWorkerPort(int port) {
     std::lock_guard<std::mutex> lock(m_workerPortsMtx);
     m_workerPorts.erase(port);
+}
+
+int ProcessorClient::getServerId() {
+#ifndef AG_UNIT_TESTS
+    if (auto srv = getApp()->getServer()) {
+        return srv->getId();
+    }
+    return 0;
+#else
+    return 999;
+#endif
 }
 
 bool ProcessorClient::startSandbox() {
@@ -186,7 +202,8 @@ bool ProcessorClient::connectSandbox() {
     bool success = true;
 
     bool hasUnixDomainSockets = Defaults::unixDomainSocketsSupported();
-    auto socketPath = Defaults::getSocketPath(Defaults::SANDBOX_PLUGIN_SOCK, {{"n", String(m_port)}});
+    auto socketPath = Defaults::getSocketPath(Defaults::SANDBOX_PLUGIN_SOCK,
+                                              {{"id", String(getServerId())}, {"n", String(m_port)}});
 
     {
         std::lock_guard<std::mutex> lock(m_audioMtx);
@@ -409,7 +426,21 @@ bool ProcessorClient::load(const String& settings, const String& layout, uint64 
 
     std::lock_guard<std::mutex> lock(m_cmdMtx);
 
-    TimeStatistic::Timeout timeout(15000);
+    // the sandbox may have failed to restart since the check above
+    if (nullptr == m_sockCmdOut) {
+        err = "load failed: client not ok";
+        return false;
+    }
+
+    int loadTimeout = Defaults::DEFAULT_LOAD_PLUGIN_TIMEOUT;
+    // there is no app in the unit tests
+    if (auto app = getApp()) {
+        if (auto srv = app->getServer()) {
+            loadTimeout = srv->getLoadPluginTimeout();
+        }
+    }
+
+    TimeStatistic::Timeout timeout(loadTimeout);
     MessageHelper::Error e;
 
     Message<AddPlugin> msgAddPlugin(this);
@@ -584,7 +615,7 @@ void ProcessorClient::getStateInformation(String& settings) {
 
     Message<PluginSettings> res(this);
     MessageHelper::Error err;
-    if (res.read(m_sockCmdOut.get(), &err, 5000)) {
+    if (res.read(m_sockCmdOut.get(), &err, 14000)) {
         m_lastSettings = PLD(res).getString();
         settings = m_lastSettings;
     } else {
@@ -725,7 +756,7 @@ void ProcessorClient::processBlockInternal(AudioBuffer<T>& buffer, MidiBuffer& m
 
             TimeTrace::addTracePoint("pc_send");
 
-            if (!msg.readFromServer(m_sockAudio.get(), *sendBuffer, midiMessages, &e, *m_bytesInMeter)) {
+            if (!msg.readFromServer(m_sockAudio.get(), *sendBuffer, midiMessages, &e, *m_bytesInMeter, 9000)) {
                 logln("error while reading audio message from sandbox: " << e.toString());
                 m_sockAudio->close();
                 return;
@@ -790,6 +821,10 @@ float ProcessorClient::getParameterValue(int channel, int paramIdx) {
 
     std::lock_guard<std::mutex> lock(m_cmdMtx);
 
+    if (nullptr == m_sockCmdOut) {
+        return 0.0f;
+    }
+
     Message<GetParameterValue> msg(this);
     DATA(msg)->idx = 0;
     DATA(msg)->channel = channel;
@@ -814,11 +849,11 @@ float ProcessorClient::getParameterValue(int channel, int paramIdx) {
 std::vector<Srv::ParameterValue> ProcessorClient::getAllParameterValues() {
     traceScope();
 
-    if (m_parameters.empty()) {
+    std::lock_guard<std::mutex> lock(m_cmdMtx);
+
+    if (m_parameters.empty() || nullptr == m_sockCmdOut) {
         return {};
     }
-
-    std::lock_guard<std::mutex> lock(m_cmdMtx);
 
     Message<GetAllParameterValues> msg(this);
     PLD(msg).setNumber(0);

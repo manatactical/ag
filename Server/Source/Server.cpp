@@ -184,6 +184,7 @@ void Server::loadConfig() {
     m_scanForPlugins = jsonGetValue(cfg, "ScanForPlugins", m_scanForPlugins);
     m_crashReporting = jsonGetValue(cfg, "CrashReporting", m_crashReporting);
     m_processingTraceTresholdMs = jsonGetValue(cfg, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
+    m_loadPluginTimeoutMS = jmax(5000, jsonGetValue(cfg, "LoadPluginTimeoutMS", m_loadPluginTimeoutMS));
     logln("crash reporting is " << (m_crashReporting ? "enabled" : "disabled"));
     m_sandboxMode = (SandboxMode)jsonGetValue(cfg, "SandboxMode", m_sandboxMode);
     logln("sandbox mode is " << (m_sandboxMode == SANDBOX_CHAIN    ? "chain isolation"
@@ -259,6 +260,7 @@ void Server::saveConfig() {
     j["SandboxMode"] = m_sandboxMode;
     j["SandboxLogAutoclean"] = m_sandboxLogAutoclean;
     j["ProcessingTraceTresholdMs"] = m_processingTraceTresholdMs;
+    j["LoadPluginTimeoutMS"] = m_loadPluginTimeoutMS;
 
     File cfg(Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", String(getId())}}));
     logln("saving config to " << cfg.getFullPathName());
@@ -334,20 +336,23 @@ void Server::loadKnownPluginList() {
     }
 }
 
-bool Server::parsePluginLayouts(const String& id) {
+void Server::parsePluginLayouts(const String& id) {
     if (m_jpluginLayouts.empty() && !m_pluginList.getTypes().isEmpty()) {
         if (m_sandboxModeRuntime == SANDBOX_NONE) {
             String msg =
                 "No cached plugin layouts have been found. This can increase plugin loading times and not all "
                 "I/O configurations might be available.";
             msg << newLine << newLine << "Do you want to rescan your plugins?";
-            if (AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Missing Plugin I/O Layouts", msg, "Yes",
-                                             "No")) {
-                m_pluginList.clear();
-                saveKnownPluginList();
-                getApp()->restartServer(true);
-                return false;
-            }
+            // must not block the startup of an unattended server, the callback can outlive this server object
+            runOnMsgThreadAsync([msg] {
+                AlertWindow::showOkCancelBox(AlertWindow::QuestionIcon, "Missing Plugin I/O Layouts", msg, "Yes", "No",
+                                             nullptr, ModalCallbackFunction::create([](int result) {
+                                                 if (result != 0) {
+                                                     // wipes the cache after the server threads are gone
+                                                     getApp()->restartServer(true, true);
+                                                 }
+                                             }));
+            });
         }
     } else {
         auto readLayouts = [this](const std::string& key, const auto& jlayouts) {
@@ -379,7 +384,6 @@ bool Server::parsePluginLayouts(const String& id) {
             logln("parsing plugin layouts failed: " << e.what());
         }
     }
-    return true;
 }
 
 const Array<AudioProcessor::BusesLayout>& Server::getPluginLayouts(const String& id) {
@@ -1089,7 +1093,9 @@ void Server::scanForPlugins(const std::vector<String>& include) {
         }
         msg << newLine << newLine;
         msg << "You can force a rescan via Plugin Manager.";
-        AlertWindow::showMessageBox(AlertWindow::WarningIcon, "Failed Plugins", msg, "OK");
+        runOnMsgThreadAsync([msg] {
+            AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Failed Plugins", msg, "OK");
+        });
     }
 }
 
@@ -1299,9 +1305,7 @@ void Server::runServer() {
     saveKnownPluginList();
 
     getApp()->setSplashInfo("Loading plugin layouts...");
-    if (!parsePluginLayouts()) {
-        return;
-    }
+    parsePluginLayouts();
 
     if (m_crashReporting) {
         Sentry::initialize();
@@ -1709,7 +1713,8 @@ void Server::runSandboxPlugin() {
     File socketPath;
 
     if (hasUnixDomainSockets) {
-        socketPath = Defaults::getSocketPath(Defaults::SANDBOX_PLUGIN_SOCK, {{"n", String(m_port)}}, true);
+        socketPath = Defaults::getSocketPath(Defaults::SANDBOX_PLUGIN_SOCK,
+                                             {{"id", String(getId())}, {"n", String(m_port)}}, true);
         if (!workerMasterSocket->createListener(socketPath)) {
             logln("failed to create worker listener");
             getApp()->prepareShutdown(App::EXIT_SANDBOX_BIND_ERROR);

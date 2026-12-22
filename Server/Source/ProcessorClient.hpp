@@ -118,6 +118,7 @@ class ProcessorClient : public Thread, public LogTag {
     static std::unordered_set<int> m_workerPorts;
     static std::mutex m_workerPortsMtx;
 
+    static int getServerId();
     static int getWorkerPort();
     static void removeWorkerPort(int port);
 

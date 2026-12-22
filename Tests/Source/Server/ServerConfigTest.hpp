@@ -60,7 +60,8 @@ class ServerConfigTest : UnitTest {
                         {"CrashReporting", false},
                         {"SandboxMode", Server::SANDBOX_PLUGIN},
                         {"SandboxLogAutoclean", false},
-                        {"ProcessingTraceTresholdMs", 7.0}};
+                        {"ProcessingTraceTresholdMs", 7.0},
+                        {"LoadPluginTimeoutMS", 60000}};
             configWriteFile(file.getFullPathName(), cfg);
 
             {
@@ -85,7 +86,28 @@ class ServerConfigTest : UnitTest {
                 expect(!Server::isHostAllowed("10.0.0.3", srv.getAllowedHosts()));
             }
 
+            beginTest("a too small plugin load timeout is raised");
+
+            configWriteFile(file.getFullPathName(), {{"ScreenCapturingOff", true}, {"LoadPluginTimeoutMS", 1}});
+            {
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                expectEquals(srv.getLoadPluginTimeout(), 5000);
+            }
+
             file.deleteFile();
+        }
+
+        beginTest("sandbox socket paths differ per server ID");
+        {
+            auto path = [](const String& id) {
+                return Defaults::getSocketPath(Defaults::SANDBOX_PLUGIN_SOCK, {{"id", id}, {"n", "65055"}})
+                    .getFullPathName();
+            };
+
+            expect(path("998") != path("999"));
+            // sun_path holds 104 bytes on macOS, including the terminating null
+            expectLessThan((int)path("999").getNumBytesAsUTF8(), 104);
         }
 
         beginTest("allowed hosts");

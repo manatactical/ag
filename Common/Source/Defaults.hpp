@@ -20,7 +20,7 @@ static constexpr int PLUGIN_TRAY_PORT = 55055;
 
 static const String SANDBOX_CMD_PREFIX = "sandbox";
 
-static const String SANDBOX_PLUGIN_SOCK = "sandbox-plugin-{n}.sock";
+static const String SANDBOX_PLUGIN_SOCK = "sandbox-plugin-{id}-{n}.sock";
 static const String PLUGIN_TRAY_SOCK = "plugin-tray.sock";
 static const String SERVER_SOCK = "server-{id}.sock";
 static const String WORKER_SOCK = "worker-{id}-{n}.sock";

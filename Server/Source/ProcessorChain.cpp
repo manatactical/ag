@@ -267,6 +267,7 @@ void ProcessorChain::addProcessor(std::shared_ptr<Processor> processor) {
     traceScope();
     std::lock_guard<std::mutex> lock(m_processorsMtx);
     processor->setChainIndex((int)m_processors.size());
+    processor->setPlayHead(getPlayHead());
     m_processors.push_back(processor);
     updateNoLock();
 }
