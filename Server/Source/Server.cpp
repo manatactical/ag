@@ -1345,12 +1345,25 @@ void Server::runServer() {
 
     m_sandboxDeleter = std::make_unique<SandboxDeleter>();
 
+#ifndef JUCE_WINDOWS
     checkPort();
+#endif
 
     // some time could have passed by until we reach that point, lets check if the user decided to quit
     if (threadShouldExit()) {
         return;
     }
+
+    auto bindHost = getBindHost();
+    logln("creating listener " << (bindHost.isEmpty() ? "*" : bindHost) << ":" << (m_port + getId()));
+    bool listening = m_masterSocket.createListener6(m_port + getId(), bindHost);
+#ifdef JUCE_WINDOWS
+    // looking up who holds the port is slow (PowerShell), so only do it if the port is taken
+    if (!listening) {
+        checkPort();
+        listening = m_masterSocket.createListener6(m_port + getId(), bindHost);
+    }
+#endif
 
     if (getScreenLocalMode() && Defaults::unixDomainSocketsSupported()) {
         auto socketPath = Defaults::getSocketPath(Defaults::SERVER_SOCK, {{"id", String(getId())}}, true);
@@ -1361,9 +1374,7 @@ void Server::runServer() {
         setNoInherit(m_masterSocketLocal);
     }
 
-    auto bindHost = getBindHost();
-    logln("creating listener " << (bindHost.isEmpty() ? "*" : bindHost) << ":" << (m_port + getId()));
-    if (m_masterSocket.createListener6(m_port + getId(), bindHost)) {
+    if (listening) {
         setNoInherit(m_masterSocket);
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         m_workerReaper = std::make_unique<WorkerReaper>(*this);
