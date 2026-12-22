@@ -293,11 +293,12 @@ inline bool msgThreadExistsAndNotLocked() {
         auto shouldExec = __m_asyncExecFlag;                                                                 \
         auto execCnt = __m_asyncExecCnt;                                                                     \
         return [shouldExec, execCnt, fn] {                                                                   \
+            /* count first: stopAsyncFunctors() may clear the flag and read the count right after a check */ \
+            execCnt->fetch_add(1);                                                                           \
             if (shouldExec->load()) {                                                                        \
-                execCnt->fetch_add(1, std::memory_order_relaxed);                                            \
                 fn();                                                                                        \
-                execCnt->fetch_sub(1, std::memory_order_relaxed);                                            \
             }                                                                                                \
+            execCnt->fetch_sub(1);                                                                           \
         };                                                                                                   \
     }                                                                                                        \
                                                                                                              \
@@ -308,11 +309,12 @@ inline bool msgThreadExistsAndNotLocked() {
         std::shared_ptr<std::atomic_uint32_t> execCnt;                                                       \
                                                                                                              \
         void execute(std::function<void()> fn) {                                                             \
+            /* count first: stopAsyncFunctors() may clear the flag and read the count right after a check */ \
+            execCnt->fetch_add(1);                                                                           \
             if (shouldExec->load()) {                                                                        \
-                execCnt->fetch_add(1, std::memory_order_relaxed);                                            \
                 fn();                                                                                        \
-                execCnt->fetch_sub(1, std::memory_order_relaxed);                                            \
             }                                                                                                \
+            execCnt->fetch_sub(1);                                                                           \
         }                                                                                                    \
     };                                                                                                       \
                                                                                                              \
