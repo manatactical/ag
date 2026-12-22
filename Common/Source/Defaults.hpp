@@ -222,6 +222,21 @@ inline String getSentryCrashpadPath() {
     return {};
 }
 
+// moves a config file to its new place, the old one stays if the new one exists or the copy fails
+inline void migrateConfigFile(const File& from, const File& to) {
+    if (!from.existsAsFile() || to.exists()) {
+        return;
+    }
+    setLogTagStatic("defaults");
+    logln("migrating config file '" << from.getFullPathName() << "' to '" << to.getFullPathName() << "'");
+    to.getParentDirectory().createDirectory();
+    if (from.copyFileTo(to)) {
+        from.deleteFile();
+    } else {
+        logln("migration failed, keeping '" << from.getFullPathName() << "'");
+    }
+}
+
 inline String getConfigFileName(ConfigFileType type, const std::unordered_map<String, String>& replace = {}) {
     String file;
     String fileOld;
@@ -266,29 +281,23 @@ inline String getConfigFileName(ConfigFileType type, const std::unordered_map<St
             file = PLUGIN_LAYOUTS_FILE;
             break;
     }
-    if (fileOld.isNotEmpty()) {
-        File fOld(fileOld);
-        File fNew(file);
-        if (fOld.existsAsFile()) {
-            setLogTagStatic("defaults");
-            logln("migrating config file '" << fileOld << "' to '" << file << "'");
-            if (!fNew.exists()) {
-                fNew.create();
-            }
-            fOld.copyFileTo(fNew);
-            fOld.deleteFile();
-        }
-    }
-    if (!replace.empty()) {
-        for (auto& pair : replace) {
-            String src = "{" + pair.first + "}";
-            String dst = pair.second;
-            // special case "id"
-            if (pair.first == "id" && pair.second == "0") {
+    bool numbered = false;
+    for (auto& pair : replace) {
+        String src = "{" + pair.first + "}";
+        String dst = pair.second;
+        // special case "id"
+        if (pair.first == "id") {
+            if (pair.second == "0") {
                 dst = "";
+            } else {
+                numbered = true;
             }
-            file = file.replace(src, dst);
         }
+        file = file.replace(src, dst);
+    }
+    // the old files have no ID, they belong to server 0, another ID (or a sandbox) must not take them away
+    if (fileOld.isNotEmpty() && !numbered && !file.contains("{id}")) {
+        migrateConfigFile(File(fileOld), File(file));
     }
     return file;
 }
