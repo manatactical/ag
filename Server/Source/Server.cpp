@@ -429,6 +429,11 @@ void Server::loadKnownPluginList(KnownPluginList& plist, json& playouts, int srv
     } else {
         logln("no plugin layouts found");
     }
+
+    if (!playouts.is_object()) {
+        // without any layouts the file holds null, and erasing a key from that throws
+        playouts = json::object();
+    }
 }
 
 void Server::saveKnownPluginList(bool wipe) {

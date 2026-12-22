@@ -122,6 +122,8 @@ class ServerConfigTest : UnitTest {
             json playouts;
             Server::loadKnownPluginList(plist, playouts, 999);
             expect(plist.getBlacklistedFiles().contains("/nonexistent/broken.vst3"));
+            // no layouts are known, but excluding a plugin erases from them
+            expect(playouts.is_object());
 
             cache.deleteFile();
             layouts.deleteFile();
