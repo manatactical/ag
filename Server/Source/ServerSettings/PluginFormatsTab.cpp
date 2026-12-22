@@ -20,6 +20,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
 
     m_auSupport.setBounds(getCheckBoxBounds(row));
     m_auSupport.setToggleState(formatSettings.au, NotificationType::dontSendNotification);
+    m_auSupport.setTitle(m_auLabel.getText());
     addAndMakeVisible(m_auSupport);
 
     row++;
@@ -31,6 +32,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
 
     m_vst3Support.setBounds(getCheckBoxBounds(row));
     m_vst3Support.setToggleState(formatSettings.vst3, NotificationType::dontSendNotification);
+    m_vst3Support.setTitle(m_vst3Label.getText());
     addAndMakeVisible(m_vst3Support);
 
     row++;
@@ -44,6 +46,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
     m_vst3Folders.setBounds(getLargeFieldBounds(row));
     m_vst3Folders.setMultiLine(true, false);
     m_vst3Folders.setReturnKeyStartsNewLine(true);
+    m_vst3Folders.setTitle(m_vst3CustomLabel.getText());
     addAndMakeVisible(m_vst3Folders);
 
     tmpStr = "";
@@ -60,6 +63,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
 
     m_vst2Support.setBounds(getCheckBoxBounds(row));
     m_vst2Support.setToggleState(formatSettings.vst2, NotificationType::dontSendNotification);
+    m_vst2Support.setTitle(m_vst2Label.getText());
     addAndMakeVisible(m_vst2Support);
 
     row++;
@@ -73,6 +77,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
     m_vst2Folders.setBounds(getLargeFieldBounds(row));
     m_vst2Folders.setMultiLine(true, false);
     m_vst2Folders.setReturnKeyStartsNewLine(true);
+    m_vst2Folders.setTitle(m_vst2CustomLabel.getText());
     addChildAndSetID(&m_vst2Folders, "vst2fold");
 
     tmpStr = "";
@@ -92,6 +97,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
     m_vstNoStandardFolders.setBounds(getCheckBoxBounds(row));
     m_vstNoStandardFolders.setToggleState(formatSettings.vst2NoStandard, NotificationType::dontSendNotification);
     m_vstNoStandardFolders.setTooltip(tooltip);
+    m_vstNoStandardFolders.setTitle(m_vst2CustomOnlyLabel.getText());
     addAndMakeVisible(m_vstNoStandardFolders);
 
     row++;
@@ -102,6 +108,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
 
     m_lv2Support.setBounds(getCheckBoxBounds(row));
     m_lv2Support.setToggleState(formatSettings.lv2, NotificationType::dontSendNotification);
+    m_lv2Support.setTitle(m_lv2Label.getText());
     addAndMakeVisible(m_lv2Support);
 
     row++;
@@ -115,6 +122,7 @@ PluginFormatsTab::PluginFormatsTab(FormatSettings formatSettings) {
     m_lv2Folders.setBounds(getLargeFieldBounds(row));
     m_lv2Folders.setMultiLine(true, false);
     m_lv2Folders.setReturnKeyStartsNewLine(true);
+    m_lv2Folders.setTitle(m_lv2CustomLabel.getText());
     addAndMakeVisible(m_lv2Folders);
 
     tmpStr = "";

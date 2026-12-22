@@ -30,6 +30,7 @@ StartupTab::StartupTab(bool scanForPlugins) {
     m_idText.setInputFilter(new TextEditor::LengthAndCharacterRestriction(103, "0123456789-,"), true);
     m_idText.setBounds(getWideFieldBounds(row));
     m_idText.setTooltip(tooltip);
+    m_idText.setTitle(m_autoStartLbl.getText());
     addAndMakeVisible(m_idText);
 
     row++;
@@ -40,6 +41,7 @@ StartupTab::StartupTab(bool scanForPlugins) {
 
     m_scanForPlugins.setBounds(getCheckBoxBounds(row));
     m_scanForPlugins.setToggleState(scanForPlugins, NotificationType::dontSendNotification);
+    m_scanForPlugins.setTitle(m_scanForPluginsLbl.getText());
     addAndMakeVisible(m_scanForPlugins);
 }
 

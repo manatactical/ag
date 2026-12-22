@@ -119,6 +119,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
         }
     };
     m_screenCapturingMode.onChange();
+    m_screenCapturingMode.setTitle(m_screenCapturingModeLbl.getText());
     addAndMakeVisible(m_screenCapturingMode);
 
     tooltip.clear();
@@ -133,6 +134,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_screenCapturingQuality.addItem("Medium", ScreenRecorder::ENC_QUALITY_MEDIUM + 1);
     m_screenCapturingQuality.addItem("Low", ScreenRecorder::ENC_QUALITY_LOW + 1);
     m_screenCapturingQuality.setSelectedId(captureSettings.FFmpegQuality + 1);
+    m_screenCapturingQuality.setTitle(m_screenCapturingQualityLbl.getText());
     addAndMakeVisible(m_screenCapturingQuality);
 
     row++;
@@ -144,7 +146,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_screenDiffDetection.setBounds(getCheckBoxBounds(row));
     m_screenDiffDetection.setToggleState(captureSettings.diffDetect, NotificationType::dontSendNotification);
     m_screenDiffDetection.onClick = [this] {
-        if (m_screenCapturingMode.getSelectedId() == 2) {
+        if (m_screenCapturingMode.getSelectedId() == 3) {
             if (m_screenDiffDetection.getToggleState()) {
                 m_screenJpgQualityLbl.setAlpha(0.5);
                 m_screenJpgQuality.setEnabled(false);
@@ -157,6 +159,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
         }
     };
     m_screenDiffDetection.onClick();
+    m_screenDiffDetection.setTitle(m_screenDiffDetectionLbl.getText());
     addAndMakeVisible(m_screenDiffDetection);
 
     row++;
@@ -169,6 +172,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     q << captureSettings.screenQuality;
     m_screenJpgQuality.setText(q);
     m_screenJpgQuality.setBounds(getFieldBounds(row));
+    m_screenJpgQuality.setTitle(m_screenJpgQualityLbl.getText());
     addAndMakeVisible(m_screenJpgQuality);
 
     row++;
@@ -179,6 +183,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
 
     m_pluginWindowsOnTop.setToggleState(captureSettings.winOnTop, NotificationType::dontSendNotification);
     m_pluginWindowsOnTop.setBounds(getCheckBoxBounds(row));
+    m_pluginWindowsOnTop.setTitle(m_pluginWindowsOnTopLbl.getText());
     addAndMakeVisible(m_pluginWindowsOnTop);
 
     row++;
@@ -190,6 +195,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_screenMouseOffsetXY.setBounds(getWideFieldBounds(row));
     m_screenMouseOffsetXY.setText(String(captureSettings.offsetX) + "x" + String(captureSettings.offsetY));
     m_screenMouseOffsetXY.setInputFilter(new TextEditor::LengthAndCharacterRestriction(11, "0123456789x-,"), true);
+    m_screenMouseOffsetXY.setTitle(m_screenMouseOffsetXYLbl.getText());
     addAndMakeVisible(m_screenMouseOffsetXY);
 
     row++;
@@ -205,6 +211,7 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_pluginWindowOffsetXY.setText(String(captureSettings.windowX) + "x" + String(captureSettings.windowY));
     m_pluginWindowOffsetXY.setInputFilter(new TextEditor::LengthAndCharacterRestriction(11, "0123456789x"), true);
     m_pluginWindowOffsetXY.setTooltip(tooltip);
+    m_pluginWindowOffsetXY.setTitle(m_pluginWindowOffsetXYLbl.getText());
     addAndMakeVisible(m_pluginWindowOffsetXY);
 }
 

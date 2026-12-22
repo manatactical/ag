@@ -204,6 +204,7 @@ PluginListComponent::PluginListComponent(AudioPluginFormatManager& manager, Know
     m_table.setRowHeight(20);
     m_table.setModel(m_tableModel.get());
     m_table.setMultipleSelectionEnabled(true);
+    m_table.setTitle(TRANS("Plugins"));
     addAndMakeVisible(m_table);
 
     setSize(400, 600);
