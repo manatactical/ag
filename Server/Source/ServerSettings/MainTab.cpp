@@ -55,7 +55,7 @@ MainTab::MainTab(MainSettings mainSettings) {
 
     tooltip.clear();
     tooltip << "The IP address the server listens on. Leave empty to listen on all network interfaces. An invalid "
-               "address is ignored.";
+               "address makes the server listen on 127.0.0.1 only.";
     m_bindAddressLabel.setText("Bind Address:", NotificationType::dontSendNotification);
     m_bindAddressLabel.setBounds(getLabelBounds(row));
     m_bindAddressLabel.setTooltip(tooltip);
@@ -65,6 +65,21 @@ MainTab::MainTab(MainSettings mainSettings) {
     m_bindAddressText.setBounds(getWideFieldBounds(row));
     m_bindAddressText.setTooltip(tooltip);
     addAndMakeVisible(m_bindAddressText);
+
+    row++;
+
+    tooltip.clear();
+    tooltip << "Comma separated IP addresses that may connect, wildcards are allowed (e.g. 192.168.1.*). Leave empty "
+               "to allow everyone. This computer is always allowed.";
+    m_allowedHostsLabel.setText("Allowed Hosts:", NotificationType::dontSendNotification);
+    m_allowedHostsLabel.setBounds(getLabelBounds(row));
+    m_allowedHostsLabel.setTooltip(tooltip);
+    addAndMakeVisible(m_allowedHostsLabel);
+
+    m_allowedHostsText.setText(mainSettings.allowedHosts.joinIntoString(", "));
+    m_allowedHostsText.setBounds(getWideFieldBounds(row));
+    m_allowedHostsText.setTooltip(tooltip);
+    addAndMakeVisible(m_allowedHostsText);
 }
 
 void MainTab::paint(Graphics& g) {

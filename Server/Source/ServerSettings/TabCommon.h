@@ -61,6 +61,7 @@ struct MainSettings {
     int id;
     int mode;
     const String& bindAddress;
+    StringArray allowedHosts;
 };
 
 struct FormatSettings {

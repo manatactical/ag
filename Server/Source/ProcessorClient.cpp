@@ -429,8 +429,8 @@ bool ProcessorClient::load(const String& settings, const String& layout, uint64 
         }
 
         auto jresult = msgResult.payload.getJson();
-        if (!jresult["success"].get<bool>()) {
-            err = jresult["err"].get<std::string>();
+        if (!jsonGetValue(jresult, "success", false)) {
+            err = jsonGetValue(jresult, "err", String("invalid reply from the sandbox"));
             setAndLogError("load failed: " + err);
             m_sockCmdOut->close();
             return false;
@@ -485,7 +485,7 @@ bool ProcessorClient::load(const String& settings, const String& layout, uint64 
             m_tailSeconds = jresult["tailSeconds"].get<double>();
             m_numOutputChannels = jresult["numOutputChannels"].get<int>();
             m_lastChannelInstances = jresult["channelInstances"].get<int>();
-        } catch (const json::parse_error& ex) {
+        } catch (const json::exception& ex) {
             err = "json error when reading result: " + String(ex.what());
             setAndLogError(err);
             return false;

@@ -143,9 +143,10 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
             srv2->setPluginWindowY(winOffsetParts[1].getIntValue());
 
             srv2->setBindAddress(m_mainTab.getBindAddressText());
+            srv2->setAllowedHosts(StringArray::fromTokens(m_mainTab.getAllowedHostsText(), ",", ""));
 
             // startup servers
-            auto ranges = StringArray::fromTokens(m_mainTab.getIdText(), ",", "");
+            auto ranges = StringArray::fromTokens(m_startupTab.getIdText(), ",", "");
             String valid;
             for (auto& r : ranges) {
                 String start, end;
@@ -171,6 +172,9 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
                 }
             }
             configWriteFile(Defaults::getConfigFileName(Defaults::ConfigServerStartup), {{"IDs", valid.toStdString()}});
+
+            // the restarted server reloads the config file
+            srv2->saveConfig();
         }
 
         appCpy->hideServerSettings();

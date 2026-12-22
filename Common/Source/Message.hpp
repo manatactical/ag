@@ -635,7 +635,7 @@ class JsonPayload : public BinaryPayload {
         }
         try {
             return json::parse(data, data + *size);
-        } catch (json::parse_error& e) {
+        } catch (json::exception& e) {
             logln("failed to parse json payload: " << e.what());
             return {};
         }
@@ -658,7 +658,7 @@ class MsgPackPayload : public BinaryPayload {
         }
         try {
             return json::from_msgpack(data, data + *size);
-        } catch (json::parse_error& e) {
+        } catch (json::exception& e) {
             logln("failed to parse msgPack payload: " << e.what());
             return {};
         }
@@ -1254,10 +1254,13 @@ struct JsonMessage {
     void deserialize(const MemoryBlock& block) {
         try {
             auto j = json::parse(block.begin(), block.end());
-            type = j["type"].get<Type>();
+            // assign only when everything could be read
+            auto t = j.at("type").get<Type>();
+            auto i = j.at("uuid").get<std::string>();
             data = std::move(j["data"]);
-            id = j["uuid"].get<std::string>();
-        } catch (const json::parse_error& e) {
+            type = t;
+            id = i;
+        } catch (const json::exception& e) {
             setLogTagStatic("json");
             logln("failed to deserialize json message: " << e.what());
         }

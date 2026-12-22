@@ -170,6 +170,17 @@ void Server::loadConfig() {
     m_pluginWindowX = jmax(0, jsonGetValue(cfg, "PluginWindowX", m_pluginWindowX));
     m_pluginWindowY = jmax(0, jsonGetValue(cfg, "PluginWindowY", m_pluginWindowY));
     m_bindAddress = jsonGetValue(cfg, "BindAddress", m_bindAddress).trim();
+    StringArray allowedHosts;
+    if (jsonHasValue(cfg, "AllowedHosts")) {
+        // a wrong type ends up as an entry that matches nothing, instead of allowing everyone
+        for (auto& h : cfg["AllowedHosts"]) {
+            allowedHosts.addTokens(String(h.is_string() ? h.get<std::string>() : h.dump()), ",", "");
+        }
+    }
+    setAllowedHosts(allowedHosts);
+    if (!getAllowedHosts().isEmpty()) {
+        logln("allowed hosts: " << getAllowedHosts().joinIntoString(", "));
+    }
     m_scanForPlugins = jsonGetValue(cfg, "ScanForPlugins", m_scanForPlugins);
     m_crashReporting = jsonGetValue(cfg, "CrashReporting", m_crashReporting);
     m_processingTraceTresholdMs = jsonGetValue(cfg, "ProcessingTraceTresholdMs", m_processingTraceTresholdMs);
@@ -235,6 +246,10 @@ void Server::saveConfig() {
     j["PluginWindowX"] = m_pluginWindowX;
     j["PluginWindowY"] = m_pluginWindowY;
     j["BindAddress"] = m_bindAddress.toStdString();
+    j["AllowedHosts"] = json::array();
+    for (auto& h : getAllowedHosts()) {
+        j["AllowedHosts"].push_back(h.toStdString());
+    }
     j["ExcludePlugins"] = json::array();
     for (auto& p : m_pluginExclude) {
         j["ExcludePlugins"].push_back(p.toStdString());
@@ -1213,22 +1228,48 @@ void Server::checkPort() {
 #endif
 }
 
+bool Server::parseBindHost(const String& host, String& bindHost) {
+    bindHost.clear();
+    if (host.isEmpty()) {
+        return true;
+    }
+    // the listener is an IPv6 socket, IPv4 addresses have to be passed in the mapped form
+    // shortcut: IPv6 is only checked for its characters, a malformed one makes the bind fail (nothing is exposed)
+    if (host.containsChar(':')) {
+        if (host.containsOnly("0123456789abcdefABCDEF:.")) {
+            bindHost = host;
+            return true;
+        }
+    } else if (IPAddress(host).toString() == host) {
+        bindHost = "::ffff:" + host;
+        return true;
+    }
+    bindHost = "::ffff:127.0.0.1";
+    return false;
+}
+
 String Server::getBindHost() const {
     // an explicit host (sandbox mode) wins over the config
     auto host = m_host.isNotEmpty() ? m_host : m_bindAddress;
-    if (host.isEmpty()) {
-        return {};
+    String bindHost;
+    if (!parseBindHost(host, bindHost)) {
+        logln("invalid bind address '" << host << "', binding to 127.0.0.1");
     }
-    // the listener is an IPv6 socket, IPv4 addresses have to be passed in the mapped form
-    if (host.containsChar(':')) {
-        if (host.containsOnly("0123456789abcdefABCDEF:.")) {
-            return host;
+    return bindHost;
+}
+
+bool Server::isHostAllowed(const String& host, const StringArray& allowed) {
+    // IPv4 peers show up in the mapped form on the IPv6 listener
+    auto addr = host.startsWithIgnoreCase("::ffff:") && host.containsChar('.') ? host.substring(7) : host;
+    if (allowed.isEmpty() || addr == "::1" || (addr.startsWith("127.") && addr.containsOnly("0123456789."))) {
+        return true;
+    }
+    for (auto& pattern : allowed) {
+        if (addr.matchesWildcard(pattern, true)) {
+            return true;
         }
-    } else if (IPAddress(host).toString() == host) {
-        return "::ffff:" + host;
     }
-    logln("ignoring invalid bind address '" << host << "', binding to all interfaces");
-    return {};
+    return false;
 }
 
 void Server::runServer() {
@@ -1323,6 +1364,16 @@ void Server::runServer() {
         setNoInherit(m_masterSocket);
         logln("server started: ID=" << getId() << ", PORT=" << m_port + getId() << ", NAME=" << m_name);
         m_workerReaper = std::make_unique<WorkerReaper>(*this);
+        String unused;
+        if (!parseBindHost(m_bindAddress, unused)) {
+            runOnMsgThreadAsync([this] {
+                traceScope();
+                AlertWindow::showMessageBoxAsync(
+                    AlertWindow::WarningIcon, "Invalid Bind Address",
+                    "'" + m_bindAddress + "' is not a valid IP address. The server only listens on 127.0.0.1, so "
+                    "other machines can't connect. Please fix the bind address in the server settings.");
+            });
+        }
         while (!threadShouldExit()) {
             StreamingSocket* clnt = nullptr;
             bool isLocal = false;
@@ -1336,6 +1387,12 @@ void Server::runServer() {
             }
             if (nullptr != clnt) {
                 setNoInherit(*clnt);
+                if (!isLocal && !isHostAllowed(clnt->getHostName(), getAllowedHosts())) {
+                    logln("refusing connection from " << clnt->getHostName() << ", not in AllowedHosts");
+                    clnt->close();
+                    delete clnt;
+                    continue;
+                }
                 HandshakeRequest cfg;
                 // shortcut: inline handshake read still blocks the accept loop up to 500 ms per idle connector; move to a thread if that becomes a problem
                 bool handshakeOk = e47::read(clnt, &cfg, sizeof(cfg), 500);

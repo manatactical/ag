@@ -19,6 +19,7 @@ class StartupTab : public juce::Component
     void paint (Graphics& g) override;
     void resized() override;
     bool getScanForPlugins() { return m_scanForPlugins.getToggleState(); }
+    String getIdText() { return m_idText.getText(); }
   private:
     ToggleButton m_scanForPlugins;
     TextEditor m_idText;

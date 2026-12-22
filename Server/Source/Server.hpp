@@ -42,6 +42,20 @@ class Server : public Thread, public LogTag {
     void setHost(const String& h) { m_host = h; }
     const String& getBindAddress() const { return m_bindAddress; }
     void setBindAddress(const String& a) { m_bindAddress = a.trim(); }
+    // false for an invalid address, bindHost is loopback then, so a typo does not expose the server
+    static bool parseBindHost(const String& host, String& bindHost);
+    StringArray getAllowedHosts() const {
+        std::lock_guard<std::mutex> lock(m_allowedHostsMtx);
+        return m_allowedHosts;
+    }
+    void setAllowedHosts(StringArray hosts) {
+        hosts.trim();
+        hosts.removeEmptyStrings();
+        std::lock_guard<std::mutex> lock(m_allowedHostsMtx);
+        m_allowedHosts = hosts;
+    }
+    // an empty list allows everyone, loopback is always allowed
+    static bool isHostAllowed(const String& host, const StringArray& allowed);
     const String& getName() const { return m_name; }
     void setName(const String& name);
     Uuid getUuid() const { return m_uuid; }
@@ -96,7 +110,7 @@ class Server : public Thread, public LogTag {
 
     MainSettings getMainSettings()
     {
-        return { m_name, m_id, m_sandboxMode, m_bindAddress };
+        return { m_name, m_id, m_sandboxMode, m_bindAddress, getAllowedHosts() };
     }
 
     FormatSettings getFormatSettings()
@@ -170,6 +184,8 @@ class Server : public Thread, public LogTag {
 
     String m_host;
     String m_bindAddress;
+    StringArray m_allowedHosts;
+    mutable std::mutex m_allowedHostsMtx;
     int m_port = Defaults::SERVER_PORT;
     int m_id = 0;
     String m_name;

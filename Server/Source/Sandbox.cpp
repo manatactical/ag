@@ -94,7 +94,7 @@ void SandboxPeer::read(const MemoryBlock& data) {
         } else {
             handleMessage(msg);
         }
-    } catch (json::parse_error& e) {
+    } catch (json::exception& e) {
         logln("failed to parse json message from sandbox: " << e.what());
     }
 }

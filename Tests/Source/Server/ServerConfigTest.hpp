@@ -1,0 +1,128 @@
+/*
+ * Copyright (c) 2026 Andreas Pohl
+ * Licensed under MIT (https://github.com/apohl79/audiogridder/blob/master/COPYING)
+ *
+ * Author: Andreas Pohl
+ */
+
+#ifndef _SERVERCONFIGTEST_HPP_
+#define _SERVERCONFIGTEST_HPP_
+
+#include <JuceHeader.h>
+
+#include "Server.hpp"
+
+namespace e47 {
+
+class ServerConfigTest : UnitTest {
+  public:
+    ServerConfigTest() : UnitTest("Server Config") {}
+
+    void runTest() override {
+        beginTest("every setting survives a reload");
+        {
+            File file(Defaults::getConfigFileName(Defaults::ConfigServer, {{"id", "999"}}));
+            bool tracer = Tracer::isEnabled();
+            bool logger = Logger::isEnabled();
+
+            // every key saveConfig writes, none with its default value
+            json cfg = {{"Tracer", !tracer},
+                        {"Logger", !logger},
+                        {"ID", 999},
+                        {"NAME", "test"},
+                        {"UUID", Uuid().toDashedString().toStdString()},
+#ifdef JUCE_MAC
+                        {"AU", false},
+#endif
+                        {"VST", false},
+                        {"VST3Folders", {"/vst3"}},
+                        {"VST2", false},
+                        {"VST2Folders", {"/vst2"}},
+                        {"LV2", true},
+                        {"LV2Folders", {"/lv2"}},
+                        {"VSTNoStandardFolders", true},
+                        {"ScreenCapturingFFmpeg", false},
+                        {"ScreenCapturingFFmpegEncoder", "webp"},
+                        {"ScreenCapturingOff", true},
+                        {"ScreenCapturingFFmpegQual", 2},
+                        {"ScreenQuality", 0.5},
+                        {"ScreenDiffDetection", false},
+                        {"ScreenLocalMode", true},
+                        {"ScreenMouseOffsetX", 3},
+                        {"ScreenMouseOffsetY", 4},
+                        {"PluginWindowsOnTop", true},
+                        {"PluginWindowX", 5},
+                        {"PluginWindowY", 6},
+                        {"BindAddress", "10.0.0.1"},
+                        {"AllowedHosts", {"192.168.1.*", "10.0.0.2"}},
+                        {"ExcludePlugins", {"some plugin"}},
+                        {"ScanForPlugins", false},
+                        {"CrashReporting", false},
+                        {"SandboxMode", Server::SANDBOX_PLUGIN},
+                        {"SandboxLogAutoclean", false},
+                        {"ProcessingTraceTresholdMs", 7.0}};
+            configWriteFile(file.getFullPathName(), cfg);
+
+            {
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                file.deleteFile();
+                srv.saveConfig();
+            }
+
+            auto saved = configParseFile(file.getFullPathName());
+            expectEquals(String(saved.dump()), String(cfg.dump()));
+
+            Tracer::setEnabled(tracer);
+            Logger::setEnabled(logger);
+
+            beginTest("a wrong AllowedHosts type does not allow everyone");
+
+            for (auto& value : {json(5), json("10.0.0.2"), json({1, 2})}) {
+                configWriteFile(file.getFullPathName(), {{"ScreenCapturingOff", true}, {"AllowedHosts", value}});
+                Server srv(json{{"ID", 999}});
+                srv.loadConfig();
+                expect(!Server::isHostAllowed("10.0.0.3", srv.getAllowedHosts()));
+            }
+
+            file.deleteFile();
+        }
+
+        beginTest("allowed hosts");
+        {
+            StringArray allowed = {"192.168.1.*", "10.0.0.2", "fe80::1"};
+
+            expect(Server::isHostAllowed("8.8.8.8", {}));
+            expect(Server::isHostAllowed("192.168.1.20", allowed));
+            expect(Server::isHostAllowed("::ffff:192.168.1.20", allowed));
+            expect(Server::isHostAllowed("::FFFF:10.0.0.2", allowed));
+            expect(Server::isHostAllowed("fe80::1", allowed));
+            expect(Server::isHostAllowed("127.0.0.1", allowed));
+            expect(Server::isHostAllowed("::ffff:127.0.0.1", allowed));
+            expect(Server::isHostAllowed("::1", allowed));
+            expect(!Server::isHostAllowed("192.168.2.20", allowed));
+            expect(!Server::isHostAllowed("::ffff:10.0.0.20", allowed));
+            expect(!Server::isHostAllowed("", allowed));
+        }
+
+        beginTest("bind address");
+        {
+            String bindHost;
+
+            expect(!Server::parseBindHost("192.168.1.999", bindHost));
+            expectEquals(bindHost, String("::ffff:127.0.0.1"));
+            expect(!Server::parseBindHost("localhost", bindHost));
+            expectEquals(bindHost, String("::ffff:127.0.0.1"));
+            expect(Server::parseBindHost("", bindHost));
+            expectEquals(bindHost, String());
+            expect(Server::parseBindHost("192.168.1.2", bindHost));
+            expectEquals(bindHost, String("::ffff:192.168.1.2"));
+        }
+    }
+};
+
+static ServerConfigTest serverConfigTest;
+
+}  // namespace e47
+
+#endif  // _SERVERCONFIGTEST_HPP_

@@ -19,13 +19,14 @@ class MainTab : public juce::Component {
     void paint(Graphics& g) override;
     void resized() override;
     String getNameText() { return m_nameText.getText(); }
-    String getIdText() { return m_idTextLabel.getText(); }
     int getSandboxSelectedIndex() { return m_sandboxMode.getSelectedItemIndex(); }
     String getBindAddressText() { return m_bindAddressText.getText(); }
+    String getAllowedHostsText() { return m_allowedHostsText.getText(); }
 
   private:
-    Label m_nameLabel, m_idLabel, m_sandboxLabel, m_idTextLabel, m_bindAddressLabel;
-    TextEditor m_nameText, m_bindAddressText;
+    Label m_nameLabel, m_idLabel, m_sandboxLabel, m_idTextLabel, m_bindAddressLabel,
+        m_allowedHostsLabel;
+    TextEditor m_nameText, m_bindAddressText, m_allowedHostsText;
     ComboBox m_sandboxMode;
 };
 

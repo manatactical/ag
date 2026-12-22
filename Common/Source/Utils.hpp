@@ -456,6 +456,15 @@ inline json jsonReadFile(const String& filename, bool binary, String* err = null
             } catch (json::exception& e) {
                 logln("parsing json file " << filename << " failed: " << e.what());
                 setErr(e.what());
+                if (!binary) {
+                    // keep a copy, the next save replaces the broken file
+                    File backup(file.getFullPathName() + ".corrupt");
+                    if (file.copyFileTo(backup)) {
+                        logln("saved a copy of the broken file to " << backup.getFullPathName());
+                    } else {
+                        logln("failed to save a copy of the broken file to " << backup.getFullPathName());
+                    }
+                }
             }
         } else {
             logln("failed to open json file " << filename << ": " << fis.getStatus().getErrorMessage());
