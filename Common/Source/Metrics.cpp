@@ -207,9 +207,8 @@ TimeStatistic::Duration TimeStatistic::getDuration(const String& name) {
 }
 
 TimeStatistic::Duration TimeStatistic::getDuration(const String& name, bool show, bool aggregate) {
-    auto ts = Metrics::getStatistic<TimeStatistic>(name);
+    auto ts = Metrics::getStatistic<TimeStatistic>(name, (size_t)10, 2.0, aggregate);
     ts->setShowLog(show);
-    ts->setAggregate(aggregate);
     return Duration(ts);
 }
 

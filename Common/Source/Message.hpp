@@ -1013,7 +1013,7 @@ class ServerError : public StringPayload {
     ServerError() : StringPayload(Type) {}
 };
 
-// Looked up once, getStatistic takes a global lock. Metrics::m_stats is never cleared, so the meters stay valid.
+// Looked up once, getStatistic takes a global lock. Meters are never removed from Metrics, so they stay valid.
 inline const std::shared_ptr<Meter>& getNetBytesIn() {
     static auto meter = Metrics::getStatistic<Meter>("NetBytesIn");
     return meter;

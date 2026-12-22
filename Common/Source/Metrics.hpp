@@ -246,8 +246,15 @@ class TimeStatistic : public BasicStatistic, public LogTag {
         }
     };
 
-    TimeStatistic(size_t numOfBins = 10, double binSize = 2 /* ms */)
-        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize) {}
+    // aggregate is fixed for the lifetime: the rings are never allocated while audio threads call update()
+    TimeStatistic(size_t numOfBins = 10, double binSize = 2 /* ms */, bool aggregate = true)
+        : LogTag("stats"), m_mostRecentTimes(32), m_numOfBins(numOfBins), m_binSize(binSize), m_aggregate(aggregate) {
+        if (aggregate) {
+            for (auto& times : m_times) {
+                times = std::vector<std::atomic<float>>(TIMES_CAPACITY);
+            }
+        }
+    }
     ~TimeStatistic() override {}
 
     void update(double t);
@@ -258,7 +265,6 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     void run();
     void log(const String& name) override;
     void setShowLog(bool b) { m_showLog = b; }
-    void setAggregate(bool b) { m_aggregate = b; }
 
     Meter& getMeter() { return m_meter; }
 
@@ -285,8 +291,7 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     // shortcut: a histogram covers the last 8192 times of its 10s (~8 instances at 48kHz/512), raise if it has to
     // cover all of them
     static constexpr size_t TIMES_CAPACITY = 8192;
-    std::vector<std::atomic<float>> m_times[2]{std::vector<std::atomic<float>>(TIMES_CAPACITY),
-                                               std::vector<std::atomic<float>>(TIMES_CAPACITY)};
+    std::vector<std::atomic<float>> m_times[2];  // empty without aggregation
     std::atomic<size_t> m_timesCount[2]{};
     std::atomic<size_t> m_timesIdx{0};
     std::vector<Histogram> m_1minValues;
@@ -298,7 +303,7 @@ class TimeStatistic : public BasicStatistic, public LogTag {
     double m_binSize;
     Meter m_meter;
     bool m_showLog = true;
-    bool m_aggregate = true;
+    const bool m_aggregate;
 
     bool m_hasExtValues = false;
     std::unordered_map<String, std::vector<Histogram>> m_ext1minValues;
@@ -332,6 +337,12 @@ class Metrics : public Thread, public LogTag, public SharedInstance<Metrics> {
             stat = std::dynamic_pointer_cast<T>(it->second);
         }
         return stat;
+    }
+
+    // a holder of the statistic keeps it alive, it is only no longer aggregated and logged
+    static void removeStatistic(const String& name) {
+        std::lock_guard<std::mutex> lock(m_statsMtx);
+        m_stats.erase(name);
     }
 
   private:

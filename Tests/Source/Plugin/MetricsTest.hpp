@@ -49,6 +49,19 @@ class MetricsTest : UnitTest {
         hist = small.get1minHistogram();
         expectEquals((int)hist.count, 8192);
         expectEquals(hist.max, 2.0);
+
+        beginTest("without aggregation");
+        TimeStatistic local(10, 2.0, false);
+        local.update(32.0);
+        local.aggregate();
+        expectEquals((int)local.get1minHistogram().count, 0);
+        expectEquals(local.getMostRecentAverage(), 1.0);
+
+        beginTest("removed statistics");
+        Metrics::getStatistic<TimeStatistic>("metrics_test");
+        expectEquals((int)Metrics::getStats().count("metrics_test"), 1);
+        Metrics::removeStatistic("metrics_test");
+        expectEquals((int)Metrics::getStats().count("metrics_test"), 0);
     }
 };
 

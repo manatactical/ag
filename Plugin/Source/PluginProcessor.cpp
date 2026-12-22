@@ -184,8 +184,8 @@ PluginProcessor::PluginProcessor(AudioProcessor::WrapperType wt)
 
     memset(m_activeMidiNotes, 0, sizeof(m_activeMidiNotes));
 
-    auto localTimeStat = Metrics::getStatistic<TimeStatistic>(String("audio_process.") + String(getTagId()));
-    localTimeStat->setAggregate(false);
+    auto localTimeStat = Metrics::getStatistic<TimeStatistic>(String("audio_process.") + String(getTagId()),
+                                                              (size_t)10, 2.0, false);
     localTimeStat->setShowLog(false);
     m_processingDurationLocal.setTimeStatistic(localTimeStat);
 
@@ -207,6 +207,10 @@ PluginProcessor::~PluginProcessor() {
     logln("plugin shutdown: terminating client");
     m_client->close();
     waitForThreadAndLog(m_client.get(), m_client.get());
+    // no streamer gets created anymore. Removed while the client still lives, its address is the tag id, which the
+    // next instance could otherwise get.
+    Metrics::removeStatistic("audio_stream." + String(getTagId()));
+    Metrics::removeStatistic("audio_process." + String(getTagId()));
     m_client.reset();
     if (Client::count == 0) {
         StatisticsWindow::hide();
@@ -2158,8 +2162,9 @@ void PluginProcessor::TrayConnection::sendStatus() {
     streamStatId << m_processor->getTagId();
     String processStatId = "audio_process.";
     processStatId << m_processor->getTagId();
-    auto tsStream = Metrics::getStatistic<TimeStatistic>(streamStatId);
-    auto tsProcess = Metrics::getStatistic<TimeStatistic>(processStatId);
+    // created with the same arguments as by their owners, in case this runs first
+    auto tsStream = Metrics::getStatistic<TimeStatistic>(streamStatId, (size_t)10, 2.0, false);
+    auto tsProcess = Metrics::getStatistic<TimeStatistic>(processStatId, (size_t)10, 2.0, false);
     bool isClientReady = client.isReadyLockFree();
 
     json j;
