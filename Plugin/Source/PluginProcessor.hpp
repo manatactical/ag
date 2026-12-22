@@ -575,6 +575,7 @@ class PluginProcessor : public AudioProcessor,
     std::mutex m_bypassBufferMtx;
     std::mutex m_paramFlushMtx;
     std::atomic_bool m_paramsPending{false};
+    std::atomic_bool m_anyEditorDirty{false};  // some Parameter::m_editorDirty is set
     bool m_offlineWaitFailed = false;  // audio thread only
     bool m_inBypass = false;  // audio thread only
     std::atomic_bool m_resetLoadTimeouts{false};

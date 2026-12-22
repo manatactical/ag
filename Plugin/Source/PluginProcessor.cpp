@@ -1864,12 +1864,17 @@ void PluginProcessor::parameterValueChanged(int parameterIndex, float /* newValu
     // hosts call this on the audio thread, the generic editor is updated from the timer
     if (auto* pparam = dynamic_cast<Parameter*>(getParameters()[parameterIndex])) {
         pparam->m_editorDirty = true;
+        m_anyEditorDirty = true;  // after the flag of the parameter, the timer reads them the other way round
     }
 }
 
 void PluginProcessor::timerCallback() {
     if (m_paramsPending) {
         flushParameterValues();
+    }
+
+    if (!m_anyEditorDirty.exchange(false)) {
+        return;
     }
 
     auto* e = dynamic_cast<PluginEditor*>(getActiveEditor());
