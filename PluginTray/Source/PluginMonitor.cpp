@@ -96,10 +96,17 @@ void PluginMonitorWindow::mouseUp(const MouseEvent& event) {
 }
 
 void PluginMonitorWindow::update() {
-    for (auto& comp : m_components) {
-        m_main.removeChildComponent(comp.get());
+    auto connections = m_app->getServer().getConnections();
+
+    // Keep the components while the layout is the same and only update their values
+    auto layout = std::make_tuple(m_mon->showChannelColor, m_mon->showChannelName, m_mon->showBufferAvg,
+                                  m_mon->showBuffer95th, m_mon->showReadErrors, m_mon->showPerfProcess,
+                                  connections.size());
+    if (layout != m_layout) {
+        m_layout = layout;
+        m_components.clear();  // a deleted component removes itself from its parent
     }
-    m_components.clear();
+    m_nextComponent = 0;
 
     int borderLR = 15;  // left/right border
     int borderTB = 0;   // top/bottom border
@@ -173,14 +180,14 @@ void PluginMonitorWindow::update() {
     row++;
 
     auto addRow = [&](App::Connection::Status& s, bool boldLine) {
-        auto line = std::make_unique<HirozontalLine>(getLineBounds(row), boldLine);
-        m_main.addChildAndSetID(line.get(), "line");
-        m_components.push_back(std::move(line));
+        auto& line = nextComponent<HirozontalLine>();
+        line.setBounds(getLineBounds(row));
+        line.setBold(boldLine);
 
         if (m_mon->showChannelColor) {
-            auto chan = std::make_unique<Channel>(getLabelBounds(row, 0), Colour(s.colour));
-            m_main.addChildAndSetID(chan.get(), "led");
-            m_components.push_back(std::move(chan));
+            auto& chan = nextComponent<Channel>();
+            chan.setBounds(getLabelBounds(row, 0));
+            chan.setColor(Colour(s.colour));
         }
         if (m_mon->showChannelName) {
             addLabel(s.name, s.loadedPluginsErr, getLabelBounds(row, 1));
@@ -217,16 +224,16 @@ void PluginMonitorWindow::update() {
                  : timeLevel < 0.7 ? Colours::yellow
                  : timeLevel < 0.8 ? Colours::orange
                                    : Colours::orangered);
-        auto led = std::make_unique<Status>(getLabelBounds(row, 10), s.connected, s.loadedPluginsOk);
-        m_main.addChildAndSetID(led.get(), "led");
-        m_components.push_back(std::move(led));
+        auto& led = nextComponent<Status>();
+        led.setBounds(getLabelBounds(row, 10));
+        led.setColor(s.connected, s.loadedPluginsOk);
 
         row++;
     };
 
     bool first = true;
 
-    for (auto& c : m_app->getServer().getConnections()) {
+    for (auto& c : connections) {
         if (!c->status.connected || !c->status.loadedPluginsOk) {
             addRow(c->status, first);
             first = false;
@@ -235,7 +242,7 @@ void PluginMonitorWindow::update() {
 
     first = true;
 
-    for (auto& c : m_app->getServer().getConnections()) {
+    for (auto& c : connections) {
         if (c->status.connected && c->status.loadedPluginsOk) {
             addRow(c->status, first);
             first = false;
@@ -252,18 +259,19 @@ void PluginMonitorWindow::update() {
 
 void PluginMonitorWindow::addLabel(const String& txt, const String& tooltip, juce::Rectangle<int> bounds,
                                    Justification just, Colour col, float alpha) {
-    auto label = std::make_unique<Label>();
-    label->setText(txt, NotificationType::dontSendNotification);
-    label->setTooltip(tooltip);
-    auto f = label->getFont();
-    f.setHeight(f.getHeight() - 2);
-    label->setFont(f);
-    label->setColour(Label::textColourId, col);
-    label->setAlpha(alpha);
-    label->setBounds(bounds);
-    label->setJustificationType(just);
-    m_main.addChildAndSetID(label.get(), "lbl");
-    m_components.push_back(std::move(label));
+    bool isNew = m_nextComponent == m_components.size();
+    auto& label = nextComponent<Label>();
+    if (isNew) {
+        auto f = label.getFont();
+        f.setHeight(f.getHeight() - 2);
+        label.setFont(f);
+    }
+    label.setText(txt, NotificationType::dontSendNotification);
+    label.setTooltip(tooltip);
+    label.setColour(Label::textColourId, col);
+    label.setAlpha(alpha);
+    label.setBounds(bounds);
+    label.setJustificationType(just);
 }
 
 int PluginMonitorWindow::getConditionalWidth() {

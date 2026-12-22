@@ -45,10 +45,13 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
 
     class Channel : public Component {
       public:
-        Channel(juce::Rectangle<int> bounds, Colour col) : m_col(col) {
-            setBounds(bounds);
-            if (m_col.isTransparent()) {
-                m_col = Colours::white.withAlpha(0.1f);
+        void setColor(Colour col) {
+            if (col.isTransparent()) {
+                col = Colours::white.withAlpha(0.1f);
+            }
+            if (col != m_col) {
+                m_col = col;
+                repaint();
             }
         }
         void paint(Graphics& g) override;
@@ -59,16 +62,15 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
 
     class Status : public Component {
       public:
-        Status() {}
-        Status(juce::Rectangle<int> bounds, bool connected, bool loadedPluginsOk) {
-            setBounds(bounds);
-            setColor(connected, loadedPluginsOk);
-        }
-
         void setColor(bool connected, bool loadedPluginsOk) {
-            m_col = connected
-                        ? loadedPluginsOk ? Colour(Defaults::PLUGIN_OK_COLOR) : Colour(Defaults::PLUGIN_NOTLOADED_COLOR)
-                        : Colour(Defaults::PLUGIN_NOTCONNECTED_COLOR);
+            auto col = connected
+                           ? loadedPluginsOk ? Colour(Defaults::PLUGIN_OK_COLOR)
+                                             : Colour(Defaults::PLUGIN_NOTLOADED_COLOR)
+                           : Colour(Defaults::PLUGIN_NOTCONNECTED_COLOR);
+            if (col != m_col) {
+                m_col = col;
+                repaint();
+            }
         }
 
         void paint(Graphics& g) override;
@@ -79,11 +81,16 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
 
     class HirozontalLine : public Component {
       public:
-        HirozontalLine(juce::Rectangle<int> bounds, bool bold) : m_bold(bold) { setBounds(bounds); }
+        void setBold(bool bold) {
+            if (bold != m_bold) {
+                m_bold = bold;
+                repaint();
+            }
+        }
         void paint(Graphics& g) override;
 
       private:
-        bool m_bold;
+        bool m_bold = false;
     };
 
     PluginMonitor* m_mon;
@@ -110,11 +117,24 @@ class PluginMonitorWindow : public TopLevelWindow, public LogTagDelegate {
     int m_perfProcessWidth = 65;
     int m_perfProcessIdx = 8;
     std::vector<std::unique_ptr<Component>> m_components;
+    size_t m_nextComponent = 0;
+    std::tuple<bool, bool, bool, bool, bool, bool, int> m_layout;
     TooltipWindow m_tooltipWindow;
 
     void addLabel(const String& txt, const String& tooltip, juce::Rectangle<int> bounds,
                   Justification just = Justification::topLeft, Colour col = Colours::white, float alpha = 0.6f);
     int getConditionalWidth();
+
+    // The component at the next position of the layout, created on first use
+    template <typename T>
+    T& nextComponent() {
+        if (m_nextComponent == m_components.size()) {
+            m_components.push_back(std::make_unique<T>());
+            m_main.addAndMakeVisible(*m_components.back());
+        }
+        return static_cast<T&>(*m_components[m_nextComponent++]);
+    }
+
     void updatePosition();
 };
 
