@@ -44,6 +44,8 @@ class ProcessorClient : public Thread, public LogTag {
     std::function<void(int channel, int paramIdx, bool gestureIsStarting)> onParamGestureChange;
     std::function<void(Message<Key>&)> onKeysFromSandbox;
     std::function<void(bool ok, const String& err)> onStatusChange;
+    std::function<void(const String& err)> onErrorFromSandbox;
+    std::function<void()> onHideFromSandbox;
 
     bool load(const String& settings, const String& layout, uint64 monoChannels, String& err);
     void unload();
@@ -137,6 +139,8 @@ class ProcessorClient : public Thread, public LogTag {
     void handleMessage(std::shared_ptr<Message<ParameterValue>> msg);
     void handleMessage(std::shared_ptr<Message<ParameterGesture>> msg);
     void handleMessage(std::shared_ptr<Message<ScreenBounds>> msg);
+    void handleMessage(std::shared_ptr<Message<ServerError>> msg);
+    void handleMessage(std::shared_ptr<Message<HidePlugin>> msg);
 };
 
 }  // namespace e47

@@ -81,6 +81,25 @@ server ID 1 and up) from `%APPDATA%\AudioGridder` on Windows and from
   that load slowly raise both, the shorter one wins.
 - `ClipboardSync`: send text copied on the server to the client while a plugin
   editor is open (default `true`). Also in the server settings.
+- `FakeDisplay`: ID of the virtual monitor for the plugin windows, see below.
+  Pick it in the server settings. Empty (default) uses the primary monitor.
+
+## Fake display (Windows)
+
+Plugin windows can open on a virtual monitor, so that nobody at the server sees
+them. The client's mouse and keyboard then go straight to these windows and the
+server's own mouse cursor does not move.
+
+1. Install a signed virtual display driver on the server and add one monitor.
+2. In the Windows display settings extend the desktop to it (do not duplicate)
+   and keep your real monitor as the main display. 100% scaling works best.
+3. Select the monitor under Settings, Screen Capturing, "Fake Display".
+
+If the monitor is missing, plugin windows do not open. The setting has no effect
+in the modes without capturing. Limits: title bars and scroll bars drawn by
+Windows and drag and drop do not react, and a plugin may still open a separate
+dialog on the main display. Anybody at the server can move the real mouse to the
+virtual monitor, but they can't see it there.
 
 # Donations
 

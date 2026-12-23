@@ -6,6 +6,7 @@
  */
 
 #include "MenuBarWindow.hpp"
+#include "FakeDisplay.hpp"
 #include "App.hpp"
 #include "Images.hpp"
 
@@ -55,6 +56,8 @@ MenuBarWindow::~MenuBarWindow() {
 }
 
 void MenuBarWindow::mouseUp(const MouseEvent& /* event */) {
+    // the menu opens at the mouse position
+    FakeDisplay::useRealInput();
     auto menu = m_app->getMenuForIndex(0, "Tray");
     menu.addSeparator();
     menu.addItem("About AudioGridder", [this] {

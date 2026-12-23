@@ -36,8 +36,13 @@ class ProcessorWindow : public DocumentWindow, private Timer, public LogTag {
     void updateScreenCaptureArea();
     void startCapturing();
     void stopCapturing();
+    void moved() override;
     void resized() override;
+    void parentSizeChanged() override;
+    int getDesktopWindowStyleFlags() const override;
     void setVisible(bool b) override;
+    // The area the client sees, empty before the first capture
+    juce::Rectangle<int> getCapturedRect() const { return m_screenCaptureRect; }
     bool isShowingPlugin() const { return m_isShowing; }
     bool hasEditor() const { return nullptr != m_editor; }
     void move(int x, int y);
@@ -57,6 +62,13 @@ class ProcessorWindow : public DocumentWindow, private Timer, public LogTag {
     CaptureCallbackFFmpeg m_callbackFFmpeg;
     std::function<void()> m_onHide;
     juce::Rectangle<int> m_screenCaptureRect, m_totalRect;
+    const String m_fakeDisplay;
+    bool m_placing = false;
+
+    // Moves the window back onto the fake display. Returns false if it can't be there and must not be visible.
+    bool keepOnFakeDisplay();
+    void leftFakeDisplay();
+    void bringToFront();
     int m_startCapturingRetry;
     bool m_isShowing = false;
 

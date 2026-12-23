@@ -6,6 +6,7 @@
  */
 
 #include "App.hpp"
+#include "FakeDisplay.hpp"
 #include "Defaults.hpp"
 #include "Server.hpp"
 #include "Screen.h"
@@ -487,6 +488,22 @@ void App::showEditorInternal(Thread::ThreadID tid, std::shared_ptr<Processor> pr
             }
         }
 
+        if (auto srv = getServer()) {
+            auto id = srv->getFakeDisplay();
+            if (id.isNotEmpty() && nullptr == FakeDisplay::find(id)) {
+                logln("showEditor failed: the fake display is not connected");
+                if (auto onErr = getWorkerErrorCallback(tid)) {
+                    onErr("The plugin window can't be opened: the fake display of the server is not connected.");
+                }
+                // the previous editor is hidden already
+                m_processors.erase((uint64)tid);
+                if (nullptr != onHide) {
+                    onHide();
+                }
+                return;
+            }
+        }
+
         if (auto window = proc->getOrCreateEditorWindow(tid, func, onHide, x, y)) {
             window->setVisible(true);
             m_processors[(uint64)tid] = proc;
@@ -683,7 +700,13 @@ Point<float> App::localPointToGlobal(Thread::ThreadID tid, Point<float> lp) {
     if (auto proc = getCurrentWindowProcInternal(tid)) {
         if (auto window = proc->getEditorWindow()) {
             auto ret = window->localPointToGlobal(lp);
-            if (!proc->isFullscreen()) {
+            auto srv = getServer();
+            auto* fakeDisp = nullptr != srv ? FakeDisplay::findCached(srv->getFakeDisplay()) : nullptr;
+            if (nullptr != fakeDisp && (proc->isFullscreen() || proc->isClient())) {
+                // the client sees the whole display, or the window lives in another process
+                auto rect = proc->isFullscreen() ? fakeDisp->totalArea : window->getCapturedRect();
+                ret = rect.getPosition().toFloat() + lp;
+            } else if (!proc->isFullscreen()) {
                 ret.y += window->getTitleBarHeight();
             } else {
                 if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
@@ -691,7 +714,7 @@ Point<float> App::localPointToGlobal(Thread::ThreadID tid, Point<float> lp) {
                     ret.y -= disp->userArea.getY();
                 }
             }
-            if (auto srv = getApp()->getServer()) {
+            if (nullptr != srv) {
                 ret.x += srv->getScreenMouseOffsetX();
                 ret.y += srv->getScreenMouseOffsetY();
             }

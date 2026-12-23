@@ -380,6 +380,20 @@ void ProcessorClient::run() {
                             logln("malformed ScreenBounds message");
                         }
                         break;
+                    case ServerError::Type:
+                        if (auto m = Message<Any>::convert<ServerError>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed ServerError message");
+                        }
+                        break;
+                    case HidePlugin::Type:
+                        if (auto m = Message<Any>::convert<HidePlugin>(msg)) {
+                            handleMessage(m);
+                        } else {
+                            logln("malformed HidePlugin message");
+                        }
+                        break;
                     default:
                         logln("unknown message type " << msg->getType());
                 }
@@ -412,6 +426,22 @@ void ProcessorClient::handleMessage(std::shared_ptr<Message<ParameterGesture>> m
 void ProcessorClient::handleMessage(std::shared_ptr<Message<ScreenBounds>> msg) {
     std::lock_guard<std::mutex> lock(m_cmdMtx);
     m_lastScreenBounds = {pDATA(msg)->x, pDATA(msg)->y, pDATA(msg)->w, pDATA(msg)->h};
+}
+
+void ProcessorClient::handleMessage(std::shared_ptr<Message<ServerError>> msg) {
+    traceScope();
+    auto err = pPLD(msg).getString();
+    logln("error from sandbox: " << err);
+    if (nullptr != onErrorFromSandbox) {
+        onErrorFromSandbox(err);
+    }
+}
+
+void ProcessorClient::handleMessage(std::shared_ptr<Message<HidePlugin>> /* msg */) {
+    traceScope();
+    if (nullptr != onHideFromSandbox) {
+        onHideFromSandbox();
+    }
 }
 
 bool ProcessorClient::load(const String& settings, const String& layout, uint64 monoChannels, String& err) {

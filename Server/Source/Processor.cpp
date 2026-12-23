@@ -357,6 +357,27 @@ void Processor::setCallbacks(ParamValueChangeCallback valueChangeFn, ParamGestur
         };
         c->onKeysFromSandbox = [this](Message<Key>& msg) { onKeysFromSandbox(msg); };
         c->onStatusChange = [this](bool ok, const String& err) { onStatusChangeFromSandbox(m_chainIdx, ok, err); };
+        c->onErrorFromSandbox = [this](const String& err) {
+            runOnMsgThreadAsync([this, err] {
+                auto srv = getApp()->getServer();
+                auto window = getEditorWindow();
+                // without a fake display this process checks the window as well and reports the same error
+                if (nullptr == srv || srv->getFakeDisplay().isEmpty() || nullptr == window) {
+                    return;
+                }
+                if (auto onErr = getApp()->getWorkerErrorCallback(window->getTid())) {
+                    onErr(err);
+                }
+            });
+        };
+        c->onHideFromSandbox = [this] {
+            runOnMsgThreadAsync([this] {
+                auto window = getEditorWindow();
+                if (nullptr != window && window->isShowingPlugin()) {
+                    window->closeButtonPressed();
+                }
+            });
+        };
     }
 }
 

@@ -25,12 +25,15 @@ class ScreenCapturingTab : public juce::Component
     String getJpgQualityText() { return m_screenJpgQuality.getText(); }
     String getMouseOffsetXYText() { return m_screenMouseOffsetXY.getText(); }
     String getWindowOffsetXYText() { return m_pluginWindowOffsetXY.getText(); }
+    String getFakeDisplay() { return m_fakeDisplayIds[m_fakeDisplay.getSelectedId() - 1]; }
   private:
-    ComboBox m_screenCapturingMode, m_screenCapturingQuality;
+    ComboBox m_screenCapturingMode, m_screenCapturingQuality, m_fakeDisplay;
+    StringArray m_fakeDisplayIds;
     ToggleButton m_pluginWindowsOnTop, m_screenDiffDetection;
     TextEditor m_screenJpgQuality, m_screenMouseOffsetXY, m_pluginWindowOffsetXY;
     Label m_screenCapturingModeLbl, m_screenCapturingQualityLbl, m_pluginWindowsOnTopLbl,
-          m_screenDiffDetectionLbl, m_screenJpgQualityLbl, m_screenMouseOffsetXYLbl, m_pluginWindowOffsetXYLbl;
+          m_screenDiffDetectionLbl, m_screenJpgQualityLbl, m_screenMouseOffsetXYLbl, m_pluginWindowOffsetXYLbl,
+          m_fakeDisplayLbl;
 };
 
 }  // namespace e47

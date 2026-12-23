@@ -55,7 +55,7 @@ AVFormatContext* ScreenRecorder::m_captureFmtCtx = nullptr;
 bool ScreenRecorder::m_initialized = false;
 
 ScreenRecorder::EncoderMode ScreenRecorder::m_encMode = ScreenRecorder::WEBP;
-double ScreenRecorder::m_scale;
+double ScreenRecorder::m_scale = 1.0;
 int ScreenRecorder::m_quality;
 bool ScreenRecorder::m_downScale = false;
 
@@ -112,8 +112,6 @@ void ScreenRecorder::initialize(ScreenRecorder::EncoderMode encMode, EncoderQual
         return;
     }
 
-    updateScale();
-
     avdevice_register_all();
 
 #ifdef JUCE_MAC
@@ -139,10 +137,16 @@ void ScreenRecorder::initialize(ScreenRecorder::EncoderMode encMode, EncoderQual
     m_initialized = true;
 }
 
-// the DPI setting can change while the server runs
-void ScreenRecorder::updateScale() {
-    auto disp = Desktop::getInstance().getDisplays().getPrimaryDisplay();
-    m_scale = nullptr != disp ? disp->scale : 1.0;
+// Updates the scale as well: the DPI setting can change while the server runs and every monitor has its own
+juce::Rectangle<int> ScreenRecorder::toPhysical(juce::Rectangle<int> rect) {
+    auto* disp = Desktop::getInstance().getDisplays().getDisplayForRect(rect);
+    if (nullptr == disp) {
+        m_scale = 1.0;
+        return rect;
+    }
+    m_scale = disp->scale;
+    auto origin = disp->totalArea.getPosition();
+    return (rect - origin) * m_scale + disp->physicalBounds.getPosition();
 }
 
 ScreenRecorder::ScreenRecorder() : LogTag("screenrec") { traceScope(); }
@@ -228,8 +232,7 @@ void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn
     {
         std::lock_guard<std::mutex> lock(m_startStopMtx);
 
-        updateScale();
-        m_captureRect = rect * m_scale;
+        m_captureRect = toPhysical(rect);
         m_owner = owner;
 
         if (nullptr != callbackFn) {
@@ -298,13 +301,14 @@ void ScreenRecorder::resume(juce::Rectangle<int> rect) {
 
     m_threadRunning = true;
 
-    updateScale();
+    // the thread can't access the displays; an empty rect keeps the current one
+    auto newRect = rect.isEmpty() ? rect : toPhysical(rect);
 
-    m_thread = std::make_unique<std::thread>([this, rect] {
+    m_thread = std::make_unique<std::thread>([this, newRect] {
         Thread::setCurrentThreadName("ScreenRecorder");
         traceScope();
-        if (!rect.isEmpty()) {
-            m_captureRect = rect * m_scale;
+        if (!newRect.isEmpty()) {
+            m_captureRect = newRect;
         }
         m_silentErrors = false;
         int retryMs = 500;
@@ -357,11 +361,13 @@ bool ScreenRecorder::openInput(bool useDdagrab) {
     (void)useDdagrab;
 #endif
 
-    // check if the plugin window is fully visible
+#ifndef JUCE_WINDOWS
+    // check if the plugin window is fully visible, on Windows a monitor can have a negative position
     if (m_captureRect.getX() < 0 || m_captureRect.getY() < 0) {
         logError("The plugin window must be fully visible to be captured!");
         return false;
     }
+#endif
 
 #ifdef JUCE_MAC
     // This works only when building ffmpeg for OSX 10.8+. Thats why there is a separate 10.7 build.

@@ -5,6 +5,10 @@
   "dependencies" : [
     "libwebp",
     {
+      "name": "minhook",
+      "platform": "windows"
+    },
+    {
       "name" : "ffmpeg",
       "default-features" : false,
       "features" : [ "avcodec", "avdevice", "avfilter", "avformat", "swresample", "swscale", "webp" ]

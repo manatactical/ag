@@ -8,19 +8,16 @@
 #include "Screen.h"
 
 #ifdef JUCE_WINDOWS
+#include <juce_gui_basics/juce_gui_basics.h>
 #include <windows.h>
 
 namespace e47 {
 
 std::shared_ptr<juce::Image> captureScreenNative(juce::Rectangle<int> rect) {
     HDC hDC = GetDC(0);
-    float dpi = (GetDeviceCaps(hDC, LOGPIXELSX) + GetDeviceCaps(hDC, LOGPIXELSY)) / 2.0f;
-    float scaleFactor = dpi / 96;
-    // rect is in logical units, BitBlt wants physical pixels: scale the origin like the size (#1195)
-    int x = GetSystemMetrics(SM_XVIRTUALSCREEN) + (int)roundl(rect.getX() * scaleFactor);
-    int y = GetSystemMetrics(SM_YVIRTUALSCREEN) + (int)roundl(rect.getY() * scaleFactor);
-    int w = (int)roundl(rect.getWidth() * scaleFactor);
-    int h = (int)roundl(rect.getHeight() * scaleFactor);
+    // rect is in logical units, BitBlt wants physical pixels
+    auto phys = juce::Desktop::getInstance().getDisplays().logicalToPhysical(rect);
+    int x = phys.getX(), y = phys.getY(), w = phys.getWidth(), h = phys.getHeight();
     HDC cDC = CreateCompatibleDC(hDC);
     HBITMAP bmap = CreateCompatibleBitmap(hDC, w, h);
     HGDIOBJ oldObj = SelectObject(cDC, bmap);
@@ -50,7 +47,7 @@ std::shared_ptr<juce::Image> captureScreenNative(juce::Rectangle<int> rect) {
     DeleteDC(cDC);
     ReleaseDC(0, hDC);
 
-    if (ret && scaleFactor != 1.0) {
+    if (ret && (w != rect.getWidth() || h != rect.getHeight())) {
         auto rescaled = std::make_shared<juce::Image>(ret->rescaled(rect.getWidth(), rect.getHeight()));
         return rescaled;
     }

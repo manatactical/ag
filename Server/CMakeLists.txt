@@ -81,8 +81,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(WIN32)
-  # avrt: MMCSS in AudioWorker, dxgi: screen capture
-  target_link_libraries(AudioGridderServer PRIVATE avrt dxgi)
+  # avrt: MMCSS in AudioWorker, dxgi: screen capture, oleacc and minhook: FakeDisplay
+  target_link_libraries(AudioGridderServer PRIVATE avrt dxgi oleacc minhook::minhook)
 endif()
 
 ag_strip(AudioGridderServer Server)

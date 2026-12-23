@@ -7,11 +7,17 @@
 
 #include "ProcessorWindow.hpp"
 #include "App.hpp"
+#include "FakeDisplay.hpp"
 #include "Server.hpp"
 #include "Processor.hpp"
 #include "Screen.h"
 
 namespace e47 {
+
+static String getFakeDisplaySetting() {
+    auto srv = getApp()->getServer();
+    return nullptr != srv ? srv->getFakeDisplay() : String();
+}
 
 ProcessorWindow::ProcessorWindow(std::shared_ptr<Processor> proc, Thread::ThreadID tid, CaptureCallbackNative func,
                                  std::function<void()> onHide, int x, int y)
@@ -21,9 +27,14 @@ ProcessorWindow::ProcessorWindow(std::shared_ptr<Processor> proc, Thread::Thread
       m_tid(tid),
       m_callbackNative(func),
       m_callbackFFmpeg(nullptr),
-      m_onHide(onHide) {
+      m_onHide(onHide),
+      m_fakeDisplay(getFakeDisplaySetting()) {
     traceScope();
     initAsyncFunctors();
+    if (m_fakeDisplay.isNotEmpty()) {
+        // the base class could not see our style flags yet
+        Component::addToDesktop(getDesktopWindowStyleFlags());
+    }
     setBounds(x, y, 100, 100);
     logln("creating processor window for " << m_processor->getName() << "(channel=" << proc->getActiveWindowChannel()
                                            << ") at " << x << "x" << y);
@@ -40,9 +51,14 @@ ProcessorWindow::ProcessorWindow(std::shared_ptr<Processor> proc, Thread::Thread
       m_tid(tid),
       m_callbackNative(nullptr),
       m_callbackFFmpeg(func),
-      m_onHide(onHide) {
+      m_onHide(onHide),
+      m_fakeDisplay(getFakeDisplaySetting()) {
     traceScope();
     initAsyncFunctors();
+    if (m_fakeDisplay.isNotEmpty()) {
+        // the base class could not see our style flags yet
+        Component::addToDesktop(getDesktopWindowStyleFlags());
+    }
     setBounds(x, y, 100, 100);
     logln("creating processor window for " << m_processor->getName() << " (channel=" << proc->getActiveWindowChannel()
                                            << ") at " << x << "x" << y);
@@ -64,6 +80,7 @@ ProcessorWindow::~ProcessorWindow() {
         m_processor->hideEditor();
     }
     m_processor->setLastPosition(getPosition());
+    FakeDisplay::useRealInput();
 }
 
 void ProcessorWindow::closeButtonPressed() {
@@ -104,13 +121,16 @@ juce::Rectangle<int> ProcessorWindow::getScreenCaptureRect() {
 }
 
 bool ProcessorWindow::isFullyVisible() const {
-    return m_screenCaptureRect.getX() >= 0 && m_screenCaptureRect.getY() >= 0 &&
-           m_screenCaptureRect.getRight() <= m_totalRect.getRight() &&
-           m_screenCaptureRect.getBottom() <= m_totalRect.getBottom();
+    return m_totalRect.contains(m_screenCaptureRect);
 }
 
 void ProcessorWindow::updateScreenCaptureArea() {
     traceScope();
+    // the display can be gone or duplicated without any change to the window
+    if (m_isShowing && !keepOnFakeDisplay()) {
+        leftFakeDisplay();
+        return;
+    }
     auto rect = getScreenCaptureRect();
     if (!rect.isEmpty()) {
         if (auto rec = ScreenRecorder::getInstance()) {
@@ -207,7 +227,87 @@ void ProcessorWindow::stopCapturing() {
 void ProcessorWindow::resized() {
     traceScope();
     DocumentWindow::resized();
+    if (isVisible() && !keepOnFakeDisplay()) {
+        leftFakeDisplay();
+        return;
+    }
     updateScreenCaptureArea();
+}
+
+void ProcessorWindow::moved() {
+    DocumentWindow::moved();
+    // Windows moves the window to another monitor when the virtual one goes away
+    if (isVisible() && !keepOnFakeDisplay()) {
+        leftFakeDisplay();
+        return;
+    }
+    // don't record the old position until the next regular check, the real screen could be there now
+    if (m_isShowing && m_fakeDisplay.isNotEmpty()) {
+        updateScreenCaptureArea();
+    }
+}
+
+void ProcessorWindow::parentSizeChanged() {
+    DocumentWindow::parentSizeChanged();
+    // the display setup has changed
+    if (m_isShowing && m_fakeDisplay.isNotEmpty()) {
+        // the same logical area can be somewhere else in physical pixels now, so restart the recorder in any case
+        m_screenCaptureRect = {};
+        updateScreenCaptureArea();
+    }
+}
+
+int ProcessorWindow::getDesktopWindowStyleFlags() const {
+    auto flags = DocumentWindow::getDesktopWindowStyleFlags();
+    // the taskbar and Alt-Tab would show a preview of the window on the real screen
+    return m_fakeDisplay.isEmpty() ? flags : flags & ~ComponentPeer::windowAppearsOnTaskbar;
+}
+
+bool ProcessorWindow::keepOnFakeDisplay() {
+    if (m_fakeDisplay.isEmpty() || m_placing) {
+        return true;
+    }
+    auto* disp = FakeDisplay::find(m_fakeDisplay);
+    if (nullptr == disp) {
+        return false;
+    }
+    m_totalRect = disp->totalArea;
+    if (m_processor->isClient()) {
+        // the sandbox process places the window
+        return true;
+    }
+    if (!m_totalRect.contains(getBounds())) {
+        const ScopedValueSetter<bool> placing(m_placing, true);
+        setTopLeftPosition(getBounds().constrainedWithin(m_totalRect).getPosition());
+    }
+    return m_totalRect.contains(getBounds());
+}
+
+void ProcessorWindow::leftFakeDisplay() {
+    Component::setVisible(false);
+    m_isShowing = false;
+    stopCapturing();
+    if (m_processor->isClient()) {
+        m_processor->hideEditor();
+    }
+    logln("error: the plugin window does not fit on the fake display or the display is gone");
+    if (auto onErr = getApp()->getWorkerErrorCallback(m_tid)) {
+        onErr("The plugin window was closed: the fake display is not connected or too small for it.");
+    }
+    MessageManager::callAsync([window = Component::SafePointer<ProcessorWindow>(this)] {
+        if (nullptr != window) {
+            window->closeButtonPressed();
+        }
+    });
+}
+
+void ProcessorWindow::bringToFront() {
+    if (m_fakeDisplay.isEmpty()) {
+        windowToFront(this);
+    } else {
+        // don't take the focus from the user of the server
+        toFront(false);
+    }
 }
 
 void ProcessorWindow::setVisible(bool b) {
@@ -217,17 +317,25 @@ void ProcessorWindow::setVisible(bool b) {
         if (m_processor->isClient()) {
             m_processor->hideEditor();
         }
+        FakeDisplay::useRealInput();
+    } else if (!keepOnFakeDisplay()) {
+        leftFakeDisplay();
+        return;
     }
     bool wasVisible = false;
     if (!m_processor->isClient()) {
         wasVisible = isVisible();
         Component::setVisible(b);
+        if (b && !isVisible()) {
+            // closed by leftFakeDisplay()
+            return;
+        }
     }
     if (b && !wasVisible) {
         if (m_processor->isClient()) {
             m_processor->showEditor(getX(), getY());
         } else {
-            windowToFront(this);
+            bringToFront();
         }
         m_startCapturingRetry = 0;
         logln("starting to capture from set visible");
@@ -238,16 +346,20 @@ void ProcessorWindow::setVisible(bool b) {
 
 void ProcessorWindow::move(int x, int y) {
     setBounds(x, y, getWidth(), getHeight());
-    if (m_processor->isClient()) {
+    if (m_processor->isClient() && m_isShowing) {
         m_processor->showEditor(x, y);
     }
 }
 
 void ProcessorWindow::toTop() {
+    if (!m_isShowing) {
+        // closed in the meantime, a sandbox would open it again
+        return;
+    }
     if (m_processor->isClient()) {
         m_processor->showEditor(getX(), getY());
     } else {
-        windowToFront(this);
+        bringToFront();
     }
 }
 
@@ -255,6 +367,10 @@ void ProcessorWindow::captureWindow() {
     traceScope();
     if (m_editor == nullptr || m_processor->isClient()) {
         traceln("no editor");
+        return;
+    }
+    if (m_isShowing && m_fakeDisplay.isNotEmpty() && nullptr == FakeDisplay::findCached(m_fakeDisplay)) {
+        leftFakeDisplay();
         return;
     }
     if (m_callbackNative) {
@@ -273,7 +389,12 @@ void ProcessorWindow::createEditor() {
 
     juce::Rectangle<int> userRect;
 
-    if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
+    auto* disp = FakeDisplay::find(m_fakeDisplay);
+    if (nullptr == disp) {
+        // with a fake display setVisible() refuses to show the window here
+        disp = Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    }
+    if (nullptr != disp) {
         m_totalRect = disp->totalArea;
         userRect = disp->userArea;
     }
@@ -283,6 +404,9 @@ void ProcessorWindow::createEditor() {
         m_startCapturingRetry = 0;
         startCapturing();
     } else {
+        if (m_fakeDisplay.isNotEmpty()) {
+            FakeDisplay::installHooks();
+        }
         m_editor = m_processor->createEditorIfNeeded();
         if (nullptr != m_editor) {
             setContentNonOwned(m_editor, true);

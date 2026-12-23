@@ -297,7 +297,7 @@ inline DWORD getMouseFlags(MouseEvType t) {
     return flags;
 }
 
-inline WORD getVK(uint16_t keyCode) {
+uint16_t getVK(uint16_t keyCode) {
     auto ch = getKeyName(keyCode);
     WORD vk = 0;
     if (ch.length() == 1) {

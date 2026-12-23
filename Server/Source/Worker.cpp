@@ -12,6 +12,7 @@
 #include "KeyAndMouse.hpp"
 #include "Defaults.hpp"
 #include "App.hpp"
+#include "FakeDisplay.hpp"
 #include "CPUInfo.hpp"
 #include "ChannelSet.hpp"
 
@@ -421,6 +422,8 @@ void Worker::handleMessage(std::shared_ptr<Message<EditPlugin>> msg) {
         if (auto srv = getApp()->getServer()) {
             srv->sandboxShowEditor();
             releaseMouseButtons();
+            // first, the editor can be closed again before showEditor() returns
+            m_activeEditorIdx = idx;
             m_screen->showEditor(getThreadId(), proc, pDATA(msg)->channel, pDATA(msg)->x, pDATA(msg)->y,
                                  // the index can change while the editor is open
                                  [this] {
@@ -430,7 +433,6 @@ void Worker::handleMessage(std::shared_ptr<Message<EditPlugin>> msg) {
                                          sendHideEditor(activeIdx);
                                      }
                                  });
-            m_activeEditorIdx = idx;
             if (srv->getScreenLocalMode()) {
                 runOnMsgThreadAsync([this] { getApp()->addKeyListener(getThreadId(), m_keyWatcher.get()); });
             } else if (!srv->getScreenCapturingOff() && srv->getClipboardSync()) {
@@ -456,6 +458,20 @@ void Worker::handleMessage(std::shared_ptr<Message<HidePlugin>> /* msg */, bool 
     logln("hiding done (worker)");
 }
 
+static String getFakeDisplay() {
+    auto srv = getApp()->getServer();
+    return nullptr != srv ? srv->getFakeDisplay() : String();
+}
+
+static void sendMouseEvent(MouseEvType t, Point<float> pos, uint64_t flags = 0) {
+    auto disp = getFakeDisplay();
+    if (disp.isNotEmpty()) {
+        FakeDisplay::mouseEvent(disp, t, pos, flags);
+    } else {
+        mouseEvent(t, pos.x, pos.y, flags);
+    }
+}
+
 void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
     traceScope();
     auto ev = *pDATA(msg);
@@ -474,15 +490,20 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
                 setAltKey(flags);
             }
             if (ev.type == MouseEvType::WHEEL) {
-                mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
+                auto disp = getFakeDisplay();
+                if (disp.isNotEmpty()) {
+                    FakeDisplay::mouseScrollEvent(disp, point, ev.deltaX, ev.deltaY, flags);
+                } else {
+                    mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
+                }
             } else {
                 m_mouseButtons->track(ev.type, point);
-                mouseEvent(ev.type, point.x, point.y, flags);
+                sendMouseEvent(ev.type, point, flags);
             }
         } else if (m_mouseButtons->isReleaseOfPressed(ev.type)) {
             // the editor is gone, the client coordinates can't be mapped anymore
             m_mouseButtons->track(ev.type, m_mouseButtons->pos);
-            mouseEvent(ev.type, m_mouseButtons->pos.x, m_mouseButtons->pos.y);
+            sendMouseEvent(ev.type, m_mouseButtons->pos);
         }
     });
 }
@@ -490,7 +511,7 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
 void Worker::releaseMouseButtons() {
     // queued behind the pending mouse events, not bound to the worker's lifetime
     MessageManager::callAsync([buttons = m_mouseButtons] {
-        buttons->releaseAll([](MouseEvType t, Point<float> p) { mouseEvent(t, p.x, p.y); });
+        buttons->releaseAll([](MouseEvType t, Point<float> p) { sendMouseEvent(t, p); });
     });
 }
 
@@ -504,8 +525,13 @@ void Worker::handleMessage(std::shared_ptr<Message<Key>> msg) {
             uint16_t key = 0;
             uint64_t flags = 0;
             if (decodeKeys(codes, num, key, flags)) {
-                keyEventDown(key, flags);
-                keyEventUp(key, flags);
+                auto disp = getFakeDisplay();
+                if (disp.isNotEmpty()) {
+                    FakeDisplay::keyEvent(disp, key, flags);
+                } else {
+                    keyEventDown(key, flags);
+                    keyEventUp(key, flags);
+                }
             }
         }
     });

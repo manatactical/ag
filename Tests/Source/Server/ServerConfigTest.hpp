@@ -54,6 +54,7 @@ class ServerConfigTest : UnitTest {
                         {"PluginWindowsOnTop", true},
                         {"PluginWindowX", 5},
                         {"PluginWindowY", 6},
+                    {"FakeDisplay", "monitor-id"},
                         {"BindAddress", "10.0.0.1"},
                         {"AllowedHosts", {"192.168.1.*", "10.0.0.2"}},
                         {"ExcludePlugins", {"some plugin"}},

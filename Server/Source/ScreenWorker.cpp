@@ -208,6 +208,11 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
         return;
     }
 
+    // before the editor opens: it can be closed again before we get back here
+    m_visible = true;
+    m_currentProc = proc.get();
+    m_currentChannel = channel;
+
     runOnMsgThreadAsync([this, srv] {
         traceScope();
         logln("trying to hide an existing editor");
@@ -302,10 +307,6 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
         getApp()->moveEditor(m_currentTid, x, y);
         getApp()->bringEditorToFront(m_currentTid);
     });
-
-    m_visible = true;
-    m_currentProc = proc.get();
-    m_currentChannel = channel;
 }
 
 void ScreenWorker::hideEditor() {

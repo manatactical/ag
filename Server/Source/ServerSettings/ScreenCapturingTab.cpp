@@ -6,6 +6,7 @@
  */
 
 #include "ScreenCapturingTab.hpp"
+#include "FakeDisplay.hpp"
 #include "ScreenRecorder.hpp"
 
 namespace e47 {
@@ -213,6 +214,37 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     m_pluginWindowOffsetXY.setTooltip(tooltip);
     m_pluginWindowOffsetXY.setTitle(m_pluginWindowOffsetXYLbl.getText());
     addAndMakeVisible(m_pluginWindowOffsetXY);
+
+    tooltip.clear();
+    row++;
+
+    tooltip << "Open the plugin windows on a virtual monitor, so that nobody at the server can see them, and control "
+               "them without moving the mouse of the server. This needs a virtual display driver. Plugin windows do "
+               "not open while the monitor is missing.";
+
+    m_fakeDisplayLbl.setText("Fake Display:", NotificationType::dontSendNotification);
+    m_fakeDisplayLbl.setBounds(getLabelBounds(row));
+    m_fakeDisplayLbl.setTooltip(tooltip);
+    addAndMakeVisible(m_fakeDisplayLbl);
+
+    m_fakeDisplayIds.add({});
+    m_fakeDisplay.addItem("Off", 1);
+    for (auto& mon : FakeDisplay::getMonitors()) {
+        m_fakeDisplayIds.add(mon.id);
+        auto& b = mon.physicalBounds;
+        m_fakeDisplay.addItem(mon.name + " (" + String(b.getWidth()) + "x" + String(b.getHeight()) + " at " +
+                                  b.getPosition().toString() + ")",
+                              m_fakeDisplayIds.size());
+    }
+    if (!m_fakeDisplayIds.contains(captureSettings.fakeDisplay)) {
+        m_fakeDisplayIds.add(captureSettings.fakeDisplay);
+        m_fakeDisplay.addItem("Configured monitor (not connected)", m_fakeDisplayIds.size());
+    }
+    m_fakeDisplay.setSelectedId(m_fakeDisplayIds.indexOf(captureSettings.fakeDisplay) + 1);
+    m_fakeDisplay.setBounds(getWideFieldBounds(row));
+    m_fakeDisplay.setTooltip(tooltip);
+    m_fakeDisplay.setTitle(m_fakeDisplayLbl.getText());
+    addAndMakeVisible(m_fakeDisplay);
 }
 
 void ScreenCapturingTab::paint(Graphics& g) {

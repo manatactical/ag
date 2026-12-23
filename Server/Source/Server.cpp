@@ -172,6 +172,7 @@ void Server::loadConfig() {
     m_pluginWindowsOnTop = jsonGetValue(cfg, "PluginWindowsOnTop", m_pluginWindowsOnTop);
     m_pluginWindowX = jmax(0, jsonGetValue(cfg, "PluginWindowX", m_pluginWindowX));
     m_pluginWindowY = jmax(0, jsonGetValue(cfg, "PluginWindowY", m_pluginWindowY));
+    m_fakeDisplay = jsonGetValue(cfg, "FakeDisplay", m_fakeDisplay);
     m_bindAddress = jsonGetValue(cfg, "BindAddress", m_bindAddress).trim();
     StringArray allowedHosts;
     if (jsonHasValue(cfg, "AllowedHosts")) {
@@ -256,6 +257,7 @@ void Server::saveConfig() {
     j["PluginWindowsOnTop"] = m_pluginWindowsOnTop;
     j["PluginWindowX"] = m_pluginWindowX;
     j["PluginWindowY"] = m_pluginWindowY;
+    j["FakeDisplay"] = m_fakeDisplay.toStdString();
     j["BindAddress"] = m_bindAddress.toStdString();
     j["AllowedHosts"] = json::array();
     for (auto& h : getAllowedHosts()) {

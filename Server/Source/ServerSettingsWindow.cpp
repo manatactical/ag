@@ -141,6 +141,7 @@ ServerSettingsWindow::ServerSettingsWindow(App* app)
             auto winOffsetParts = StringArray::fromTokens(m_screenCapturingTab.getWindowOffsetXYText(), "x", "");
             srv2->setPluginWindowX(winOffsetParts[0].getIntValue());
             srv2->setPluginWindowY(winOffsetParts[1].getIntValue());
+            srv2->setFakeDisplay(m_screenCapturingTab.getFakeDisplay());
 
             srv2->setBindAddress(m_mainTab.getBindAddressText());
             srv2->setAllowedHosts(StringArray::fromTokens(m_mainTab.getAllowedHostsText(), ",", ""));

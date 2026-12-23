@@ -88,4 +88,5 @@ struct CaptureSettings {
     float screenQuality;
     int windowX;
     int windowY;
+    String fakeDisplay;
 };

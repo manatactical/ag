@@ -92,7 +92,7 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
 
     static EncoderMode m_encMode;
     static double m_scale;
-    static void updateScale();
+    static juce::Rectangle<int> toPhysical(juce::Rectangle<int> rect);
     static int m_quality;
     static bool m_downScale;
 
