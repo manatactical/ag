@@ -1,119 +1,113 @@
-# AudioGridder
+# AG2
 
-AudioGridder is a network bridge for audio and MIDI that allows for offloading
-the DSP processing of audio plugins to remote computers. This can come in handy
-when mixing complex projects or running CPU intensive instruments for instance.
-AudioGridder comes with a plugin and a server: run the server on a remote machine
-and connect your DAW using the AudioGridder plugin. This allows you to add remote
-insert chains or instruments into your DAW's signal paths. The DSP code of the
-loaded remote plugins is executed on the remote machine and the remote plugin
-UIs are streamed over the wire.
+**Run your audio plugins on another computer, and use them as if they were on yours.**
 
-For more information, please visit
-[https://audiogridder.com](https://audiogridder.com).
+Heavy instruments and effects can overload the computer you make music on. AG2
+moves that work to a second computer on your network. You add the AG2 plugin to a
+track in your DAW, pick a plugin from the other machine, and play. Audio and MIDI
+travel there and back, and the remote plugin's window shows up on your screen.
 
-<p align="left">
-<img src="https://audiogridder.com/wp-content/uploads/2021/03/diagram-gray.png" width="500" />
-</p>
+AG2 has two parts:
 
-# Help / Bugs / Ideas
+- **Server:** runs on the computer that does the heavy work (Windows).
+- **Plugin:** runs inside your DAW (macOS).
 
-Please report bugs, discuss ideas or ask questions in the
-[discussions](https://github.com/apohl79/audiogridder/discussions) area!
-Issues will only be created as a result of a discussion going forward.
+> AG2 is built from AudioGridder. The programs, plugins and config files still
+> carry the **AudioGridder** name.
 
-:point_right: **Note: Please do NOT create issues. Please create discussion threads.**
+## Main features
 
-:exclamation: You have to follow [the bug reporting guide](https://audiogridder.com/bug-reports/) when reporting bugs!
+### Use remote plugins
 
-# Installation
+- **Effects, instruments and MIDI effects**, all running on the server.
+- **Plugin chains:** stack several remote plugins on one track.
+- **See and control the real plugin window** from your DAW, with mouse and keyboard.
+- **Simple editor:** adjust plugin settings without streaming the window.
+- **Automation:** control remote plugin settings from your DAW.
 
-Build from source as described below. The installers in the
-[download](https://audiogridder.com/download/) section of the website are the
-upstream releases.
+### Sound and timing
 
-# Building
+- **Latency compensation**, so remote tracks stay in time.
+- **32 and 64 bit audio.**
+- **Multichannel, sidechain and multiple instrument outputs.**
+- **Adjustable buffer size**, to trade delay for stability.
 
-Requires CMake 3.22 or newer and a C++20 compiler. FFmpeg and libwebp come from
-[vcpkg](https://vcpkg.io), JUCE 9.0.7 is fetched and patched by CMake. The
-[development guide](DEVELOP.md) has the complete commands for the macOS plugin
-(`-DAG_WITH_SERVER=OFF`) and the Windows server (`-DAG_WITH_PLUGIN=OFF`).
+### Everyday comfort
 
-# Features
+- **Finds servers on your network** automatically, or add one by address.
+- **Presets:** save a whole plugin chain and reload it, or make it the default.
+- **A/B compare** two versions of a plugin's settings.
+- **Organised plugin menu:** search, recents, and grouping by maker or category.
+- **Zoomable interface**, from 50% to 200%.
+- **Statistics and monitor windows** to see how things are running.
 
-- Effect, Instrument and MIDI effect plugins
-- Latency compensation
-- 32/64 bit float processing
-- Audio over network
-- Midi over network
-- Unlimited remote effect plugin chains
-- Streaming of plugin UIs
-- Local control of remote plugin UI's
-- Generic Plugin Parameter Editor
-- Automation
+### On the server
 
-# Compatibility
+- **Crash protection:** plugins can run isolated, per chain or one by one.
+- **Invisible plugin windows:** open them on a virtual monitor, so nobody at the
+  server sees them.
+- **Clipboard sync:** text copied on the server arrives on your computer.
+- **Access list:** choose which computers may connect.
 
-- Plugin: VST3 and AudioUnit on macOS 15 or newer (built and tested on arm64).
-  VST2 and AAX are switched off by default and need their SDKs.
-- Server: Windows 10 or newer (x64). It hosts VST3 and LV2 plugins, VST2 only if
-  built with the VST2 SDK.
-- The macOS server does not build at the moment: with the macOS 15 target,
-  `Server/Source/Screen.mm` uses screen capture calls that no longer exist.
+## What you need
 
-# Network security
+| Part   | System                              | Plugin formats          |
+|--------|-------------------------------------|-------------------------|
+| Plugin | macOS 15 or newer (tested on arm64) | VST3, AudioUnit         |
+| Server | Windows 10 or newer (64 bit)        | hosts VST3 and LV2      |
 
-The protocol has no encryption and no authentication. Run the server only on a
-trusted LAN and never expose it to the internet.
+VST2 and AAX are off by default and need their own SDKs. The macOS server does
+not build at the moment.
 
-# Server settings
+## Important: security
 
-The server reads `audiogridderserver.cfg` (`audiogridderserver<id>.cfg` for
-server ID 1 and up) from `%APPDATA%\AudioGridder` on Windows and from
-`~/.audiogridder` elsewhere. It is JSON and read at startup.
+The connection has **no encryption and no password**. Use AG2 only on a network
+you trust, and never make the server reachable from the internet.
 
-- `AllowedHosts`: list of client addresses that may connect, `*` and `?` are
-  wildcards, for example `["192.168.1.*"]`. Empty (default) allows every
-  address, the local machine is always allowed. Also in the server settings.
-- `LoadPluginTimeoutMS`: how long loading a plugin may take with per-plugin
-  isolation, in milliseconds (default 15000, minimum 5000). The DAW plugin has
-  its own setting with the same name and default in its config file. For plugins
-  that load slowly raise both, the shorter one wins.
-- `ClipboardSync`: send text copied on the server to the client while a plugin
-  editor is open (default `true`). Also in the server settings.
-- `FakeDisplay`: ID of the virtual monitor for the plugin windows, see below.
-  Pick it in the server settings. Empty (default) uses the primary monitor.
+## Getting started
 
-## Fake display (Windows)
+There are no AG2 installers yet, so you build it from source. You need CMake 3.22
+or newer and a C++20 compiler. The [development guide](DEVELOP.md) has the exact
+commands for the macOS plugin and the Windows server.
 
-Plugin windows can open on a virtual monitor, so that nobody at the server sees
-them. The client's mouse and keyboard then go straight to these windows and the
-server's own mouse cursor does not move.
+## Server settings
+
+Most options are in the server's settings window. They are stored as JSON in
+`audiogridderserver.cfg` (`audiogridderserver<id>.cfg` for server ID 1 and up),
+in `%APPDATA%\AudioGridder` on Windows or `~/.audiogridder` elsewhere, and read
+at startup.
+
+| Setting | What it does |
+|---|---|
+| `AllowedHosts` | Client addresses that may connect, e.g. `["192.168.1.*"]`. `*` and `?` are wildcards. Empty (default) allows everyone. The server's own machine is always allowed. |
+| `LoadPluginTimeoutMS` | Time allowed to load a plugin when each plugin is isolated (default 15000, minimum 5000). The DAW plugin's config has the same setting. For slow plugins raise both: the shorter one wins. |
+| `ClipboardSync` | Send copied text to your computer while a plugin window is open (default `true`). |
+| `FakeDisplay` | ID of the virtual monitor for plugin windows. Empty (default) uses the main monitor. |
+
+### Virtual monitor (Windows)
+
+Plugin windows can open on a monitor that does not physically exist. Your mouse
+and keyboard go straight to them, and the server's mouse pointer does not move.
 
 1. Install a signed virtual display driver on the server and add one monitor.
-2. In the Windows display settings extend the desktop to it (do not duplicate)
-   and keep your real monitor as the main display. 100% scaling works best.
-3. Select the monitor under Settings, Screen Capturing, "Fake Display".
+2. In Windows display settings, extend the desktop to it (do not duplicate) and
+   keep your real monitor as the main one. 100% scaling works best.
+3. Pick it under Settings, Screen Capturing, "Fake Display".
 
-If the monitor is missing, plugin windows do not open. The setting has no effect
-in the modes without capturing. Limits: title bars and scroll bars drawn by
-Windows and drag and drop do not react, and a plugin may still open a separate
-dialog on the main display. Anybody at the server can move the real mouse to the
-virtual monitor, but they can't see it there.
+Good to know:
 
-# Donations
+- If the monitor is missing, plugin windows do not open.
+- It has no effect when screen capturing is turned off.
+- Title bars and scroll bars drawn by Windows, and drag and drop, do not react.
+- A plugin may still open a separate dialog on the main display.
+- Someone at the server can move their mouse onto the virtual monitor, but cannot
+  see it there.
 
-AudioGridder is free. If you use it, please consider supporting the project:
+## Contributing
 
-[![paypal](https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=MF9TGYY8P8GG4)
-[![donorbox](https://d1iczxrky3cnb2.cloudfront.net/button-small-blue.png)](https://donorbox.org/audiogridder?default_interval=o)
+Pull requests are welcome. Start with the [development guide](DEVELOP.md).
 
-# Contributing
+## Credits and license
 
-Pull requests are welcome! Please follow the
-[development guide](DEVELOP.md)
-if you'd like to contribute to the project and to get started.
-
-# License
-
-MIT, see [COPYING](COPYING). AudioGridder was created by Andreas Pohl.
+AG2 is based on [AudioGridder](https://github.com/apohl79/audiogridder), created
+by Andreas Pohl. MIT license, see [COPYING](COPYING).
