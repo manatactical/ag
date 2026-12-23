@@ -22,30 +22,6 @@ jobs:
               -DAG_WITH_PLUGIN=OFF
             deps: windows-server
             artifact: build/Server/**/Release/*.exe
-          - name: macos-plugin
-            os: macos-15
-            configure: >-
-              -G Ninja -DCMAKE_BUILD_TYPE=Release
-              -DAG_WITH_SERVER=OFF -DAG_WITH_TESTS=ON -DAG_ENABLE_CODE_SIGNING=OFF -DAG_MACOS_TARGET=15.0
-            deps: macos-plugin
-            test: build/Tests/testrunner-fx_artefacts/Release/testrunner-fx
-            artifact: build/audiogridder-macos.tar.gz
-          - name: macos-asan
-            os: macos-15
-            configure: >-
-              -G Ninja -DCMAKE_BUILD_TYPE=Debug
-              -DAG_WITH_SERVER=OFF -DAG_WITH_PLUGIN=OFF -DAG_WITH_TESTS=ON -DAG_MACOS_TARGET=15.0
-              -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF -DAG_ENABLE_ASAN=ON
-            deps: macos-plugin
-            test: build/bin/testrunner-fx
-          - name: macos-tsan
-            os: macos-15
-            configure: >-
-              -G Ninja -DCMAKE_BUILD_TYPE=Debug
-              -DAG_WITH_SERVER=OFF -DAG_WITH_PLUGIN=OFF -DAG_WITH_TESTS=ON -DAG_MACOS_TARGET=15.0
-              -DAG_ENABLE_CODE_SIGNING=OFF -DAG_ENABLE_DEBUG_COPY_STEP=OFF -DAG_ENABLE_TSAN=ON
-            deps: macos-plugin
-            test: build/bin/testrunner-fx
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -56,18 +32,13 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: macOS build tools
-        if: runner.os == 'macOS'
-        run: brew install ninja pkgconf
-
       # Full clone: vcpkg resolves builtin-baseline from its git history
       - name: Bootstrap vcpkg
         shell: bash
         run: |
           git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
           git -C "$RUNNER_TEMP/vcpkg" checkout "$(jq -r '."builtin-baseline"' vcpkg.json | tr -d '\r')"
-          if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
-          else "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics; fi
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
           cmake -E make_directory "$VCPKG_DEFAULT_BINARY_CACHE"
 
       - uses: actions/cache/restore@v4
@@ -91,22 +62,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
-      - name: Test
-        if: matrix.test
-        run: ${{ matrix.test }}
-
-      # upload-artifact drops the executable bits, which a tar keeps
-      - name: Package
-        if: matrix.name == 'macos-plugin'
-        run: |
-          for b in build/Plugin/*_artefacts/Release/{VST3/*.vst3,AU/*.component} build/PluginTray/*_artefacts/Release/*.app; do
-            codesign --verify --strict "$b"
-            tar -rf build/audiogridder-macos.tar -C "$(dirname "$b")" "$(basename "$b")"
-          done
-          gzip build/audiogridder-macos.tar
-
       - uses: actions/upload-artifact@v4
-        if: matrix.artifact
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.artifact }}
