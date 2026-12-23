@@ -8,10 +8,10 @@
 #ifndef Version_hpp
 #define Version_hpp
 
-#define AUDIOGRIDDER_VERSION "dev-build"
-#define AUDIOGRIDDER_VERSIONW L"dev-build"
-#define AUDIOGRIDDER_VERSION_NUM "1.2.0"
-#define AUDIOGRIDDER_VERSION_NUMW L"1.2.0"
+#define AUDIOGRIDDER_VERSION "2.0.0 (919)"
+#define AUDIOGRIDDER_VERSIONW L"2.0.0 (919)"
+#define AUDIOGRIDDER_VERSION_NUM "2.0.0"
+#define AUDIOGRIDDER_VERSION_NUMW L"2.0.0"
 #define AUDIOGRIDDER_BUILD_DATE ""
 
 #endif /* Version_hpp */

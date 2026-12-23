@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-project(AUDIOGRIDDER VERSION 1.0.0)
+project(AUDIOGRIDDER VERSION 2.0.0)
 
 option(AG_WITH_PLUGIN "Enable Plugin build." on)
 option(AG_WITH_SERVER "Enable Server build." on)
