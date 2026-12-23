@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🎛️ AG2
+<img src="images/banner.svg" width="100%" alt="AG2">
 
 **Run your audio plugins on another computer.<br>Use them as if they were on yours.**
 
@@ -8,7 +8,7 @@
 ![Server: Windows 10+](https://img.shields.io/badge/server-Windows_10%2B-0078D6)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-[Features](#-features) · [Requirements](#-requirements) · [Getting started](#-getting-started) · [Settings](#%EF%B8%8F-server-settings) · [AG2 vs AudioGridder](#-ag2-vs-audiogridder)
+[Features](#features) · [Requirements](#requirements) · [Getting started](#getting-started) · [Settings](#server-settings) · [AG2 vs AudioGridder](#ag2-vs-audiogridder)
 
 </div>
 
@@ -19,10 +19,12 @@ hands that work to a second computer on your network.
 
 ```mermaid
 flowchart LR
-    A["🎹 <b>Your Mac</b><br>DAW + AG2 plugin"]
-    B["🖥️ <b>Windows server</b><br>runs the heavy plugins"]
+    A["<b>Your Mac</b><br>DAW + AG2 plugin"]
+    B["<b>Windows server</b><br>runs the heavy plugins"]
     A -- "audio, MIDI, mouse, keys" --> B
     B -- "processed audio, plugin window" --> A
+    style A fill:#ff5fa2,stroke:#b8266a,color:#1b1340
+    style B fill:#3ee6c4,stroke:#118a73,color:#1b1340
 ```
 
 <div align="center">
@@ -35,24 +37,24 @@ flowchart LR
 > AG2 is built from AudioGridder. The programs, plugins and config files still
 > carry the **AudioGridder** name.
 
-## ✨ Features
+## Features
 
 | | |
 |---|---|
-| 🎚️ **Effects and instruments** | Effects, instruments and MIDI effects run on the server |
-| 🔗 **Plugin chains** | Stack several remote plugins on one track |
-| 🪟 **Real plugin windows** | See and control them from your DAW, or use the simple editor |
-| 🤖 **Automation** | Control remote plugin settings from your DAW |
-| ⏱️ **In time** | Latency compensation and adjustable buffer size |
-| 🔊 **Full audio** | 32/64 bit, multichannel, sidechain, multiple instrument outputs |
-| 🔍 **Easy setup** | Finds servers on your network, or add one by address |
-| 💾 **Presets and A/B** | Save whole chains and compare two versions of a sound |
-| 🗂️ **Tidy plugin menu** | Search, recents, grouping by maker or category |
-| 🛡️ **Crash protection** | Plugins can run isolated, per chain or one by one |
-| 👻 **Hidden windows** | A [virtual monitor](#virtual-monitor-windows) keeps them off the server's screen |
-| 📋 **Clipboard sync** | Text copied on the server arrives on your computer |
+| **Effects and instruments** | Effects, instruments and MIDI effects run on the server |
+| **Plugin chains** | Stack several remote plugins on one track |
+| **Real plugin windows** | See and control them from your DAW, or use the simple editor |
+| **Automation** | Control remote plugin settings from your DAW |
+| **In time** | Latency compensation and adjustable buffer size |
+| **Full audio** | 32/64 bit, multichannel, sidechain, multiple instrument outputs |
+| **Easy setup** | Finds servers on your network, or add one by address |
+| **Presets and A/B** | Save whole chains and compare two versions of a sound |
+| **Tidy plugin menu** | Search, recents, grouping by maker or category |
+| **Crash protection** | Plugins can run isolated, per chain or one by one |
+| **Hidden windows** | A [virtual monitor](#virtual-monitor-windows) keeps them off the server's screen |
+| **Clipboard sync** | Text copied on the server arrives on your computer |
 
-## 📦 Requirements
+## Requirements
 
 | | System | Plugin formats |
 |---|---|---|
@@ -66,7 +68,7 @@ not build at the moment.
 > The connection has **no encryption and no password**. Use AG2 only on a network
 > you trust, and never make the server reachable from the internet.
 
-## 🚀 Getting started
+## Getting started
 
 There are no AG2 installers yet, so you build it from source.
 
@@ -75,7 +77,7 @@ There are no AG2 installers yet, so you build it from source.
 3. **Start the server** on the second computer.
 4. **Add the plugin** to a track in your DAW, pick your server and load a plugin.
 
-## ⚙️ Server settings
+## Server settings
 
 Most options are in the server's settings window.
 
@@ -124,7 +126,7 @@ Good to know:
 
 </details>
 
-## 🔄 AG2 vs AudioGridder
+## AG2 vs AudioGridder
 
 Same core idea and features. AG2 is mostly modernisation, stability and security
 work, compared with the AudioGridder source code as of March 2024.
@@ -153,11 +155,11 @@ but not yet tested on Windows.
 
 </details>
 
-## 🤝 Contributing
+## Contributing
 
 Pull requests are welcome. Start with the [development guide](DEVELOP.md).
 
-## 📄 Credits and license
+## Credits and license
 
 AG2 is based on [AudioGridder](https://github.com/apohl79/audiogridder), created
 by Andreas Pohl. MIT license, see [COPYING](COPYING).

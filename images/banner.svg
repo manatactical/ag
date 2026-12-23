@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="AG2: run your audio plugins on another computer">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1340"/>
+      <stop offset="1" stop-color="#0b3d5c"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5fa2"/>
+      <stop offset="0.5" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#3ee6c4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="18" fill="url(#bg)"/>
+  <g stroke="url(#wave)" stroke-width="10" stroke-linecap="round" fill="none">
+    <path d="M70 140v20M95 118v64M120 90v120M145 125v50M170 70v160M195 105v90M220 132v36M245 95v110M270 122v56M295 140v20"/>
+    <path d="M905 140v20M930 122v56M955 95v110M980 132v36M1005 105v90M1030 70v160M1055 125v50M1080 90v120M1105 118v64M1130 140v20"/>
+  </g>
+  <g fill="#ffffff" font-family="Helvetica, Arial, sans-serif" text-anchor="middle">
+    <text x="600" y="170" font-size="120" font-weight="700">AG2</text>
+    <text x="600" y="230" font-size="26" fill="#bfe9f5">Your plugins, on another computer</text>
+  </g>
+</svg>
