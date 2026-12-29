@@ -14,6 +14,25 @@
 
 namespace e47 {
 
+// Held while a free spot on the fake display is searched and taken, the plugin windows can be in several processes
+struct PlacementLock {
+    static InterProcessLock s_lock;
+    const bool locked = s_lock.enter(2000);
+
+    PlacementLock() {
+        if (!locked) {
+            setLogTagStatic("procwindow");
+            logln("failed to lock the window placement, windows on the fake display could overlap");
+        }
+    }
+    ~PlacementLock() {
+        if (locked) {
+            s_lock.exit();
+        }
+    }
+};
+InterProcessLock PlacementLock::s_lock("AudioGridderFakeDisplayPlacement");
+
 static String getFakeDisplaySetting() {
     auto srv = getApp()->getServer();
     return nullptr != srv ? srv->getFakeDisplay() : String();
@@ -133,15 +152,15 @@ void ProcessorWindow::updateScreenCaptureArea() {
     }
     auto rect = getScreenCaptureRect();
     if (!rect.isEmpty()) {
-        if (auto rec = ScreenRecorder::getInstance()) {
-            if (rec->isOwner(this) && m_screenCaptureRect != rect &&
+        if (ScreenRecorder::isAvailable()) {
+            if (nullptr != m_recorder && m_screenCaptureRect != rect &&
                 (m_processor->isClient() || (m_processor->hasEditor() && nullptr != m_editor))) {
                 traceln("updating area");
                 m_screenCaptureRect = rect;
-                rec->stop();
+                m_recorder->stop();
 
                 if (isFullyVisible()) {
-                    rec->resume(m_screenCaptureRect);
+                    record();
                 } else {
                     if (auto onErr = getApp()->getWorkerErrorCallback(m_tid)) {
                         onErr(
@@ -150,7 +169,7 @@ void ProcessorWindow::updateScreenCaptureArea() {
                     }
                     logln("error: can't resume capturing when plugin window not fully visible");
                 }
-            } else if (m_isShowing && !m_callbackNative && !rec->isOwner(this) && m_screenCaptureRect != rect) {
+            } else if (m_isShowing && !m_callbackNative && nullptr == m_recorder && m_screenCaptureRect != rect) {
                 // the window was not fully visible when it was opened, so capturing has never been started
                 startCapturing();
             }
@@ -170,18 +189,8 @@ void ProcessorWindow::startCapturing() {
                 m_screenCaptureRect = getScreenCaptureRect();
                 if (!m_screenCaptureRect.isEmpty()) {
                     if (isFullyVisible()) {
-                        if (auto rec = ScreenRecorder::getInstance()) {
-                            if (rec->isRecording()) {
-                                rec->stop();
-                            }
-                            rec->start(
-                                m_screenCaptureRect, m_callbackFFmpeg,
-                                [tid = m_tid](const String& err) {
-                                    if (auto onErr = getApp()->getWorkerErrorCallback(tid)) {
-                                        onErr("Screen capturing failed: " + err);
-                                    }
-                                },
-                                this);
+                        if (ScreenRecorder::isAvailable()) {
+                            record();
                         } else {
                             logln("error: no screen recorder");
                         }
@@ -213,14 +222,28 @@ void ProcessorWindow::startCapturing() {
     }
 }
 
+void ProcessorWindow::record() {
+    if (nullptr != m_recorder) {
+        m_recorder->stop();
+    }
+    m_recorder = std::make_shared<ScreenRecorder>();
+    m_recorder->start(
+        m_screenCaptureRect, m_callbackFFmpeg,
+        [tid = m_tid](const String& err) {
+            if (auto onErr = getApp()->getWorkerErrorCallback(tid)) {
+                onErr("Screen capturing failed: " + err);
+            }
+        },
+        m_fakeDisplay.isNotEmpty());
+}
+
 void ProcessorWindow::stopCapturing() {
     traceScope();
     if (m_callbackNative) {
         stopTimer();
-    } else {
-        if (auto rec = ScreenRecorder::getInstance()) {
-            rec->stopIfOwner(this);
-        }
+    } else if (nullptr != m_recorder) {
+        m_recorder->stop();
+        m_recorder.reset();
     }
 }
 
@@ -231,6 +254,7 @@ void ProcessorWindow::resized() {
         leftFakeDisplay();
         return;
     }
+    pushScreenBounds();
     updateScreenCaptureArea();
 }
 
@@ -241,6 +265,7 @@ void ProcessorWindow::moved() {
         leftFakeDisplay();
         return;
     }
+    pushScreenBounds();
     // don't record the old position until the next regular check, the real screen could be there now
     if (m_isShowing && m_fakeDisplay.isNotEmpty()) {
         updateScreenCaptureArea();
@@ -276,11 +301,50 @@ bool ProcessorWindow::keepOnFakeDisplay() {
         // the sandbox process places the window
         return true;
     }
-    if (!m_totalRect.contains(getBounds())) {
-        const ScopedValueSetter<bool> placing(m_placing, true);
-        setTopLeftPosition(getBounds().constrainedWithin(m_totalRect).getPosition());
+    bool visible = isVisible();
+    // not under the pointer of a drag, the periodic check moves it after the release
+    if (visible && FakeDisplay::isButtonHeld()) {
+        return !FakeDisplay::isWindowOnOtherDisplay(getWindowHandle(), *disp);
     }
-    return m_totalRect.contains(getBounds());
+    // stay off the taskbar, unless the window only fits without it
+    auto area = disp->userArea;
+    if (getWidth() > area.getWidth() || getHeight() > area.getHeight()) {
+        area = m_totalRect;
+    }
+    auto findSpot = [&] {
+        return FakeDisplay::getFreePosition(area, getBounds(),
+                                            FakeDisplay::getOtherPluginWindows(*disp, getWindowHandle()));
+    };
+    auto pos = findSpot();
+    if (!visible || (pos && *pos != getPosition())) {
+        const PlacementLock lock;
+        pos = findSpot();
+        if (pos && *pos != getPosition()) {
+            const ScopedValueSetter<bool> placing(m_placing, true);
+            setTopLeftPosition(*pos);
+        }
+    }
+    // the logical position can be on another display than expected
+    bool inside = FakeDisplay::isWindowInside(getWindowHandle(), *disp);
+    if (!pos && visible && inside) {
+        // it has grown, closing it would be worse than overlapping another one
+        if (!m_noSpaceLogged) {
+            logln("no free space on the fake display, the plugin window overlaps another one");
+            m_noSpaceLogged = true;
+        }
+        return true;
+    }
+    m_noSpaceLogged = false;
+    return pos && inside;
+}
+
+void ProcessorWindow::pushScreenBounds() {
+    if (m_fakeDisplay.isEmpty() || !isVisible() || nullptr == m_editor) {
+        return;
+    }
+    if (auto fn = getApp()->getWorkerBoundsCallback(m_tid)) {
+        fn(m_processor->getScreenBounds());
+    }
 }
 
 void ProcessorWindow::leftFakeDisplay() {
@@ -290,9 +354,9 @@ void ProcessorWindow::leftFakeDisplay() {
     if (m_processor->isClient()) {
         m_processor->hideEditor();
     }
-    logln("error: the plugin window does not fit on the fake display or the display is gone");
+    logln("error: the plugin window has no free space on the fake display or the display is gone");
     if (auto onErr = getApp()->getWorkerErrorCallback(m_tid)) {
-        onErr("The plugin window was closed: the fake display is not connected or too small for it.");
+        onErr("The plugin window was closed: the fake display is not connected or has no free space for it.");
     }
     MessageManager::callAsync([window = Component::SafePointer<ProcessorWindow>(this)] {
         if (nullptr != window) {
@@ -312,6 +376,11 @@ void ProcessorWindow::bringToFront() {
 
 void ProcessorWindow::setVisible(bool b) {
     traceScope();
+    // no other process may take the spot before this window is visible
+    std::optional<PlacementLock> lock;
+    if (b && m_fakeDisplay.isNotEmpty() && !m_processor->isClient()) {
+        lock.emplace();
+    }
     if (!b) {
         stopCapturing();
         if (m_processor->isClient()) {
@@ -331,6 +400,7 @@ void ProcessorWindow::setVisible(bool b) {
             return;
         }
     }
+    lock.reset();
     if (b && !wasVisible) {
         if (m_processor->isClient()) {
             m_processor->showEditor(getX(), getY());
@@ -342,6 +412,7 @@ void ProcessorWindow::setVisible(bool b) {
         startCapturing();
     }
     m_isShowing = b;
+    pushScreenBounds();
 }
 
 void ProcessorWindow::move(int x, int y) {
@@ -369,7 +440,9 @@ void ProcessorWindow::captureWindow() {
         traceln("no editor");
         return;
     }
-    if (m_isShowing && m_fakeDisplay.isNotEmpty() && nullptr == FakeDisplay::findCached(m_fakeDisplay)) {
+    // about once a second the whole check, there is no other periodic one in this capture mode
+    if (m_isShowing && m_fakeDisplay.isNotEmpty() &&
+        (nullptr == FakeDisplay::findCached(m_fakeDisplay) || (++m_captureTicks % 20 == 0 && !keepOnFakeDisplay()))) {
         leftFakeDisplay();
         return;
     }

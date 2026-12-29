@@ -11,7 +11,6 @@
 #include <JuceHeader.h>
 
 #include "Utils.hpp"
-#include "SharedInstance.hpp"
 
 #include <thread>
 
@@ -36,7 +35,9 @@ JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 
 namespace e47 {
 
-class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
+// Records one window once: start() after stop() needs a new object. The thread keeps the object alive, so stop() has to
+// be called, or it records for ever. Everything here has to be called on the message thread.
+class ScreenRecorder : public LogTag, public std::enable_shared_from_this<ScreenRecorder> {
   public:
     using CaptureCallback = std::function<void(const uint8_t* data, int size, int width, int height, int widthPadded,
                                                int heightPadded, double scale)>;
@@ -47,26 +48,26 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     ScreenRecorder();
     ~ScreenRecorder();
 
+    // on the fake display gdigrab is never used, it can make the real mouse cursor flicker
     void start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn,
-               const void* owner = nullptr);
-    void resume(juce::Rectangle<int> rect = {});
+               bool onFakeDisplay = false);
+    // no callback is called after this returns
     void stop();
-    // stops only if owner started the current capture, the recorder is shared by all windows
-    void stopIfOwner(const void* owner);
-
-    bool isRecording() const { return m_capture; }
-    // true from start() until stopIfOwner(), even while capturing is paused or failing
-    bool isOwner(const void* owner) const { return m_owner == owner; }
 
     enum EncoderQuality : int { ENC_QUALITY_LOW = 0, ENC_QUALITY_MEDIUM = 1, ENC_QUALITY_HIGH = 2 };
 
     static void initialize(EncoderMode encMode = WEBP, EncoderQuality quality = ENC_QUALITY_MEDIUM);
+    // false in processes that don't capture, initialize() has never been called there
+    static bool isAvailable() { return s_available; }
 
   private:
+    enum Source { DEFAULT, DDAGRAB, GFXCAPTURE };
+
+    static bool s_available;
     static String m_inputFmtName;
     static String m_inputStreamUrl;
     static const AVInputFormat* m_inputFmt;
-    static AVFormatContext* m_captureFmtCtx;
+    AVFormatContext* m_captureFmtCtx = nullptr;
     const AVCodec* m_captureCodec = nullptr;
     AVCodecContext* m_captureCodecCtx = nullptr;
     AVFrame* m_captureFrame = nullptr;
@@ -91,23 +92,25 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
     int m_scaledHeight = 0;
 
     static EncoderMode m_encMode;
-    static double m_scale;
-    static juce::Rectangle<int> toPhysical(juce::Rectangle<int> rect);
+    double m_scale = 1.0;
+    juce::Rectangle<int> toPhysical(juce::Rectangle<int> rect);
     static int m_quality;
     static bool m_downScale;
 
-    std::unique_ptr<std::thread> m_thread;
-    std::atomic_bool m_threadRunning{false};
+    std::thread m_thread;
     std::atomic_bool m_capture{false};
-    std::mutex m_startStopMtx;
-    std::atomic<const void*> m_owner{nullptr};
+    // held while a callback runs
+    std::mutex m_mtx;
+    bool m_mayBlock = false;  // reading from gfxcapture, which only returns when the picture changes
 
     CaptureCallback m_captureCallback;
     ErrorCallback m_errorCallback;
-    bool m_silentErrors = false;  // a failed ddagrab attempt falls back to gdigrab, so the client must not see it
+    bool m_silentErrors = false;  // a failed ddagrab attempt falls back, so the client must not see it
+    bool m_onFakeDisplay = false;
+    bool m_gfxcapture = false;  // the source of the open input
 
     bool prepareInput();
-    bool openInput(bool useDdagrab);
+    bool openInput(Source source);
     bool prepareOutput();
 
     void cleanupInput();
@@ -115,10 +118,14 @@ class ScreenRecorder : public LogTag, public SharedInstance<ScreenRecorder> {
 
     // returns true if at least one frame could be read
     bool record();
+    void run();
 
     inline void logError(const String& err) {
-        if (nullptr != m_errorCallback && !m_silentErrors) {
-            m_errorCallback(err);
+        if (!m_silentErrors) {
+            std::lock_guard<std::mutex> lock(m_mtx);
+            if (nullptr != m_errorCallback) {
+                m_errorCallback(err);
+            }
         }
         logln(err);
     }

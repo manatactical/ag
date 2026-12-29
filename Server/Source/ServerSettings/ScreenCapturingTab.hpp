@@ -25,10 +25,19 @@ class ScreenCapturingTab : public juce::Component
     String getJpgQualityText() { return m_screenJpgQuality.getText(); }
     String getMouseOffsetXYText() { return m_screenMouseOffsetXY.getText(); }
     String getWindowOffsetXYText() { return m_pluginWindowOffsetXY.getText(); }
-    String getFakeDisplay() { return m_fakeDisplayIds[m_fakeDisplay.getSelectedId() - 1]; }
+    String getFakeDisplay() {
+        auto i = m_fakeDisplay.getSelectedId() - 1;
+        return isPositiveAndBelow(i, m_fakeDisplayIds.size()) ? m_fakeDisplayIds[i] : m_fakeDisplayPrevious;
+    }
   private:
+    static constexpr int INSTALL_MONITOR_ITEM = 10000;
+
+    void fillFakeDisplays(const String& selected);
+    void installVirtualMonitor();
+
     ComboBox m_screenCapturingMode, m_screenCapturingQuality, m_fakeDisplay;
     StringArray m_fakeDisplayIds;
+    String m_fakeDisplayPrevious;
     ToggleButton m_pluginWindowsOnTop, m_screenDiffDetection;
     TextEditor m_screenJpgQuality, m_screenMouseOffsetXY, m_pluginWindowOffsetXY;
     Label m_screenCapturingModeLbl, m_screenCapturingQualityLbl, m_pluginWindowsOnTopLbl,

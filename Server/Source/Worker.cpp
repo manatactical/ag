@@ -73,11 +73,18 @@ void Worker::run() {
         }
     });
 
+    // lets the plugin windows of a plugin sandbox report their moves at once
+    if (m_sandboxModeRuntime == Server::SANDBOX_PLUGIN) {
+        getApp()->setWorkerBoundsCallback(getThreadId(),
+                                          [this](juce::Rectangle<int> bounds) { sendScreenBounds(bounds); });
+    }
+
     // make sure every exit path (early returns included) unregisters the callback and decrements runCount
     struct Cleanup {
         Worker* w;
         ~Cleanup() {
             getApp()->setWorkerErrorCallback(w->getThreadId(), nullptr);
+            getApp()->setWorkerBoundsCallback(w->getThreadId(), nullptr);
             runCount--;
         }
     } cleanup{this};
@@ -257,6 +264,8 @@ void Worker::run() {
     }
 
     releaseMouseButtons();
+    // queued behind the release
+    MessageManager::callAsync([client = getThreadId()] { FakeDisplay::removeClient(client); });
 
     if (nullptr != m_screen) {
         if (m_activeEditorIdx > -1) {
@@ -463,10 +472,10 @@ static String getFakeDisplay() {
     return nullptr != srv ? srv->getFakeDisplay() : String();
 }
 
-static void sendMouseEvent(MouseEvType t, Point<float> pos, uint64_t flags = 0) {
+static void sendMouseEvent(Thread::ThreadID client, MouseEvType t, Point<float> pos, uint64_t flags = 0) {
     auto disp = getFakeDisplay();
     if (disp.isNotEmpty()) {
-        FakeDisplay::mouseEvent(disp, t, pos, flags);
+        FakeDisplay::mouseEvent(disp, client, t, pos, flags);
     } else {
         mouseEvent(t, pos.x, pos.y, flags);
     }
@@ -492,26 +501,26 @@ void Worker::handleMessage(std::shared_ptr<Message<Mouse>> msg) {
             if (ev.type == MouseEvType::WHEEL) {
                 auto disp = getFakeDisplay();
                 if (disp.isNotEmpty()) {
-                    FakeDisplay::mouseScrollEvent(disp, point, ev.deltaX, ev.deltaY, flags);
+                    FakeDisplay::mouseScrollEvent(disp, getThreadId(), point, ev.deltaX, ev.deltaY, flags);
                 } else {
                     mouseScrollEvent(point.x, point.y, ev.deltaX, ev.deltaY, ev.isSmooth, flags);
                 }
             } else {
                 m_mouseButtons->track(ev.type, point);
-                sendMouseEvent(ev.type, point, flags);
+                sendMouseEvent(getThreadId(), ev.type, point, flags);
             }
         } else if (m_mouseButtons->isReleaseOfPressed(ev.type)) {
             // the editor is gone, the client coordinates can't be mapped anymore
             m_mouseButtons->track(ev.type, m_mouseButtons->pos);
-            sendMouseEvent(ev.type, m_mouseButtons->pos);
+            sendMouseEvent(getThreadId(), ev.type, m_mouseButtons->pos);
         }
     });
 }
 
 void Worker::releaseMouseButtons() {
     // queued behind the pending mouse events, not bound to the worker's lifetime
-    MessageManager::callAsync([buttons = m_mouseButtons] {
-        buttons->releaseAll([](MouseEvType t, Point<float> p) { sendMouseEvent(t, p); });
+    MessageManager::callAsync([buttons = m_mouseButtons, client = getThreadId()] {
+        buttons->releaseAll([client](MouseEvType t, Point<float> p) { sendMouseEvent(client, t, p); });
     });
 }
 
@@ -527,7 +536,7 @@ void Worker::handleMessage(std::shared_ptr<Message<Key>> msg) {
             if (decodeKeys(codes, num, key, flags)) {
                 auto disp = getFakeDisplay();
                 if (disp.isNotEmpty()) {
-                    FakeDisplay::keyEvent(disp, key, flags);
+                    FakeDisplay::keyEvent(disp, getThreadId(), key, flags);
                 } else {
                     keyEventDown(key, flags);
                     keyEventUp(key, flags);
@@ -766,20 +775,26 @@ void Worker::handleMessage(std::shared_ptr<Message<PluginList>> msg) {
 
 void Worker::handleMessage(std::shared_ptr<Message<GetScreenBounds>> /*msg*/) {
     traceScope();
-    Message<ScreenBounds> res(this);
+    juce::Rectangle<int> rect;
     if (auto proc = getApp()->getCurrentWindowProc(getThreadId())) {
-        auto rect = proc->getScreenBounds();
-        DATA(res)->x = rect.getX();
-        DATA(res)->y = rect.getY();
-        DATA(res)->w = rect.getWidth();
-        DATA(res)->h = rect.getHeight();
+        rect = proc->getScreenBounds();
     } else {
         logln("failed to get processor screen bounds: no active editor");
-        DATA(res)->x = 0;
-        DATA(res)->y = 0;
-        DATA(res)->w = 0;
-        DATA(res)->h = 0;
     }
+    sendScreenBounds(rect);
+
+    // a plugin sandbox has no screen capturing, this is its periodic check of the windows on the fake display
+    if (m_sandboxModeRuntime == Server::SANDBOX_PLUGIN && getFakeDisplay().isNotEmpty()) {
+        runOnMsgThreadAsync([tid = getThreadId()] { getApp()->updateScreenCaptureArea(tid); });
+    }
+}
+
+void Worker::sendScreenBounds(juce::Rectangle<int> rect) {
+    Message<ScreenBounds> res(this);
+    DATA(res)->x = rect.getX();
+    DATA(res)->y = rect.getY();
+    DATA(res)->w = rect.getWidth();
+    DATA(res)->h = rect.getHeight();
     bool isPluginRuntime = false;
     if (auto srv = getApp()->getServer()) {
         isPluginRuntime = srv->getSandboxModeRuntime() == Server::SANDBOX_PLUGIN;

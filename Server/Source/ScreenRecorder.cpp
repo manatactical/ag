@@ -44,18 +44,17 @@ static int findDdagrabOutput(const juce::Rectangle<int>& rect, juce::Rectangle<i
     return -1;
 }
 
-static bool s_ddagrabUnavailable = false;
+static std::atomic_bool s_ddagrabUnavailable{false};
 #endif
 
 String ScreenRecorder::m_inputFmtName;
 String ScreenRecorder::m_inputStreamUrl;
 const AVInputFormat* ScreenRecorder::m_inputFmt = nullptr;
 const AVCodec* ScreenRecorder::m_outputCodec = nullptr;
-AVFormatContext* ScreenRecorder::m_captureFmtCtx = nullptr;
+bool ScreenRecorder::s_available = false;
 bool ScreenRecorder::m_initialized = false;
 
 ScreenRecorder::EncoderMode ScreenRecorder::m_encMode = ScreenRecorder::WEBP;
-double ScreenRecorder::m_scale = 1.0;
 int ScreenRecorder::m_quality;
 bool ScreenRecorder::m_downScale = false;
 
@@ -82,7 +81,7 @@ void ScreenRecorder::initialize(ScreenRecorder::EncoderMode encMode, EncoderQual
     setLogTagStatic("screenrec");
     traceScope();
 
-    SharedInstance<ScreenRecorder>::initialize();
+    s_available = true;
 
     av_log_set_callback(avLog);
 
@@ -153,9 +152,7 @@ ScreenRecorder::ScreenRecorder() : LogTag("screenrec") { traceScope(); }
 
 ScreenRecorder::~ScreenRecorder() {
     traceScope();
-    if (nullptr != m_thread) {
-        stop();
-    }
+    // the thread holds a reference, so it has been joined or detached by stop()
     cleanupInput();
     cleanupOutput();
 }
@@ -219,146 +216,101 @@ void ScreenRecorder::cleanupOutput() {
 }
 
 void ScreenRecorder::start(juce::Rectangle<int> rect, CaptureCallback callbackFn, ErrorCallback errorFn,
-                           const void* owner) {
+                           bool onFakeDisplay) {
     traceScope();
+    jassert(!m_capture && !m_thread.joinable());
+
+    m_errorCallback = errorFn;
 
     if (!m_initialized) {
         logError("screen recording not possible: initialization failed");
         return;
     }
 
-    bool shouldResume = false;
-
-    {
-        std::lock_guard<std::mutex> lock(m_startStopMtx);
-
-        m_captureRect = toPhysical(rect);
-        m_owner = owner;
-
-        if (nullptr != callbackFn) {
-            m_captureCallback = callbackFn;
-            shouldResume = true;
-        }
-
-        if (nullptr != errorFn) {
-            m_errorCallback = errorFn;
-        }
-    }
-
-    if (shouldResume) {
-        resume();
-    }
+    m_captureCallback = callbackFn;
+    m_onFakeDisplay = onFakeDisplay;
+    // the thread can't access the displays
+    m_captureRect = toPhysical(rect);
+    m_capture = true;
+    m_thread = std::thread([self = shared_from_this()] { self->run(); });
 }
 
 void ScreenRecorder::stop() {
     traceScope();
 
-    m_capture = false;
+    bool mayBlock;
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_capture = false;
+        m_captureCallback = nullptr;
+        m_errorCallback = nullptr;
+        mayBlock = m_mayBlock;
+    }
 
-    std::lock_guard<std::mutex> lock(m_startStopMtx);
-    // again under the lock: a concurrent resume() may have set it while we were waiting
-    m_capture = false;
-
-    if (nullptr != m_thread) {
-        while (m_threadRunning) {
-            Thread::sleep(5);
-        }
-        if (m_thread->joinable()) {
-            m_thread->join();
+    if (m_thread.joinable()) {
+        if (mayBlock) {
+            // waiting could hang the message thread for ever, the thread ends with the next change on the monitor
+            m_thread.detach();
         } else {
-            logln("error in stop: thread is not joinable");
-            m_thread->detach();
+            m_thread.join();
         }
-        m_thread.reset();
-    }
-
-    m_threadRunning = false;
-}
-
-void ScreenRecorder::stopIfOwner(const void* owner) {
-    const void* expected = owner;
-    if (m_owner.compare_exchange_strong(expected, nullptr)) {
-        stop();
     }
 }
 
-void ScreenRecorder::resume(juce::Rectangle<int> rect) {
+void ScreenRecorder::run() {
+    Thread::setCurrentThreadName("ScreenRecorder");
     traceScope();
-
-    if (!m_initialized) {
-        logError("screen recording not possible: initialization failed");
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(m_startStopMtx);
-
-    m_capture = true;
-
-    if (nullptr != m_thread) {
-        logln("error in resume: detaching thread");
-        m_thread->detach();
-    }
-
-    m_threadRunning = true;
-
-    // the thread can't access the displays; an empty rect keeps the current one
-    auto newRect = rect.isEmpty() ? rect : toPhysical(rect);
-
-    m_thread = std::make_unique<std::thread>([this, newRect] {
-        Thread::setCurrentThreadName("ScreenRecorder");
-        traceScope();
-        if (!newRect.isEmpty()) {
-            m_captureRect = newRect;
+    int retryMs = 500;
+    // capturing breaks on UAC/lock screen, resolution changes or RDP (re-)connects, so keep reopening until stopped
+    while (m_capture) {
+        bool gotFrames = prepareInput() && prepareOutput() && record();
+        cleanupInput();
+        cleanupOutput();
+        if (gotFrames) {
+            retryMs = 500;
         }
-        m_silentErrors = false;
-        int retryMs = 500;
-        // capturing breaks on UAC/lock screen, resolution changes or RDP (re-)connects, so keep reopening until stopped
-        while (m_capture) {
-            bool gotFrames = prepareInput() && prepareOutput() && record();
-            cleanupInput();
-            cleanupOutput();
-            if (gotFrames) {
-                retryMs = 500;
-            }
-            // report an outage only once
-            m_silentErrors = !gotFrames;
-            for (int waited = 0; waited < retryMs && m_capture; waited += 50) {
-                Thread::sleep(50);
-            }
-            if (!gotFrames) {
-                retryMs = jmin(retryMs * 2, 4000);
-            }
+        // report an outage only once
+        m_silentErrors = !gotFrames;
+        for (int waited = 0; waited < retryMs && m_capture; waited += 50) {
+            Thread::sleep(50);
         }
-        m_threadRunning = false;
-    });
+        if (!gotFrames) {
+            retryMs = jmin(retryMs * 2, 4000);
+        }
+    }
 }
 
 bool ScreenRecorder::prepareInput() {
     traceScope();
+    m_gfxcapture = false;
 #ifdef JUCE_WINDOWS
     if (!s_ddagrabUnavailable) {
         bool wasSilent = m_silentErrors;
         m_silentErrors = true;
-        bool ok = openInput(true);
+        bool ok = openInput(DDAGRAB);
         m_silentErrors = wasSilent;
         if (ok) {
             return true;
         }
         cleanupInput();
-        logln("ddagrab capture failed, falling back to gdigrab");
+        logln("ddagrab capture failed, falling back");
+    }
+    if (m_onFakeDisplay) {
+        m_gfxcapture = true;
+        return openInput(GFXCAPTURE);
     }
 #endif
-    return openInput(false);
+    return openInput(DEFAULT);
 }
 
-bool ScreenRecorder::openInput(bool useDdagrab) {
+bool ScreenRecorder::openInput(Source source) {
     traceScope();
     AVDictionary* opts = nullptr;
     const AVInputFormat* inputFmt = m_inputFmt;
     String inputFmtName = m_inputFmtName;
     String streamUrl = m_inputStreamUrl;
 #ifndef JUCE_WINDOWS
-    (void)useDdagrab;
+    (void)source;
 #endif
 
 #ifndef JUCE_WINDOWS
@@ -374,7 +326,7 @@ bool ScreenRecorder::openInput(bool useDdagrab) {
     // av_dict_set(&opts, "capture_cursor", "0", 0); // the default is 0 anyways, so we don't need to call this.
     av_dict_set(&opts, "pixel_format", "yuyv422", 0);
 #else
-    if (useDdagrab) {
+    if (source == DDAGRAB) {
         juce::Rectangle<int> rel;
         int idx = findDdagrabOutput(m_captureRect, rel);
         if (idx < 0) {
@@ -393,6 +345,28 @@ bool ScreenRecorder::openInput(bool useDdagrab) {
                     String(rel.getWidth()) + "x" + String(rel.getHeight()) + ":offset_x=" + String(rel.getX()) +
                     ":offset_y=" + String(rel.getY()) + ",hwdownload,format=bgra";
         logln("using ddagrab capture");
+    } else if (source == GFXCAPTURE) {
+        RECT r = {m_captureRect.getX(), m_captureRect.getY(), m_captureRect.getRight(), m_captureRect.getBottom()};
+        auto monitor = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
+        MONITORINFO info = {};
+        info.cbSize = sizeof(info);
+        if (nullptr == monitor || !GetMonitorInfoW(monitor, &info) || r.left < info.rcMonitor.left ||
+            r.top < info.rcMonitor.top || r.right > info.rcMonitor.right || r.bottom > info.rcMonitor.bottom) {
+            logError("gfxcapture not usable: no monitor contains the capture rect");
+            return false;
+        }
+        inputFmtName = "lavfi";
+        inputFmt = av_find_input_format("lavfi");
+        if (nullptr == inputFmt) {
+            logError("gfxcapture not usable: lavfi input format not found");
+            return false;
+        }
+        streamUrl = "gfxcapture=hmonitor=" + String((uint64)(uintptr_t)monitor) +
+                    ":capture_cursor=0:max_framerate=30:crop_left=" + String((int)(r.left - info.rcMonitor.left)) +
+                    ":crop_top=" + String((int)(r.top - info.rcMonitor.top)) +
+                    ":crop_right=" + String((int)(info.rcMonitor.right - r.right)) +
+                    ":crop_bottom=" + String((int)(info.rcMonitor.bottom - r.bottom)) + ",hwdownload,format=bgra";
+        logln("using gfxcapture capture");
     } else {
         logln("using gdigrab capture");
         av_dict_set(&opts, "draw_mouse", "0", 0);
@@ -421,7 +395,7 @@ bool ScreenRecorder::openInput(bool useDdagrab) {
     if (ret != 0) {
         av_dict_free(&opts);
 #ifdef JUCE_WINDOWS
-        if (useDdagrab && ret == AVERROR_FILTER_NOT_FOUND) {
+        if (source == DDAGRAB && ret == AVERROR_FILTER_NOT_FOUND) {
             logln("ddagrab filter not compiled into FFmpeg");
             s_ddagrabUnavailable = true;
         }
@@ -432,10 +406,14 @@ bool ScreenRecorder::openInput(bool useDdagrab) {
 
     av_dict_free(&opts);  // entries not consumed by the demuxer are left in opts
 
-    ret = avformat_find_stream_info(m_captureFmtCtx, nullptr);
-    if (ret < 0) {
-        logError("prepareInput: avformat_find_stream_info failed: " + String(ret));
-        return false;
+    // it reads several frames, which takes for ever with gfxcapture on a static picture. lavfi has set up the stream
+    // when opening it already.
+    if (!m_gfxcapture) {
+        ret = avformat_find_stream_info(m_captureFmtCtx, nullptr);
+        if (ret < 0) {
+            logError("prepareInput: avformat_find_stream_info failed: " + String(ret));
+            return false;
+        }
     }
 
     logln("looking for video stream (input has " << String(m_captureFmtCtx->nb_streams) << " streams)");
@@ -653,7 +631,9 @@ bool ScreenRecorder::record() {
     auto durationPkt = TimeStatistic::getDuration("screen-pkt");
     auto durationScale = TimeStatistic::getDuration("screen-scale");
     auto durationEnc = TimeStatistic::getDuration("screen-enc");
-    int initalFramesToSkip = 3;  // avoid flickering at switching between plugins when an editor is initailly painting
+    // avoid flickering at switching between plugins when an editor is initailly painting. gfxcapture only delivers
+    // changes, a static plugin would never show up.
+    int initalFramesToSkip = m_gfxcapture ? 0 : 3;
     // Both encoders (WEBP, MJPEG) are intra-only and the client decodes each packet standalone, so unchanged frames
     // can be dropped. The state is local: every start/resize/rect change runs record() anew and sends the first frame.
     std::vector<uint8_t> prevFrame;
@@ -661,9 +641,16 @@ bool ScreenRecorder::record() {
     uint32 lastSentMs = 0;
     bool gotFrames = false;
     int retRDF;
+    if (m_gfxcapture) {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        if (!m_capture) {
+            return false;
+        }
+        m_mayBlock = true;
+    }
     do {
         retRDF = av_read_frame(m_captureFmtCtx, m_capturePacket);
-        if (retRDF == 0) {
+        if (retRDF == 0 && m_capture) {
             gotFrames = true;
             if (m_capturePacket->stream_index == m_captureStreamIndex) {
                 durationPkt.reset();
@@ -751,9 +738,12 @@ bool ScreenRecorder::record() {
                                     // divides by the scale, so it shows it at logical size and sends logical mouse
                                     // coordinates back.
                                     double scale = m_downScale ? 1.0 : m_scale;
-                                    m_captureCallback(m_outputPacket->data, m_outputPacket->size, m_scaledWith,
-                                                      m_scaledHeight, m_outputFrame->width, m_outputFrame->height,
-                                                      scale);
+                                    std::lock_guard<std::mutex> lock(m_mtx);
+                                    if (nullptr != m_captureCallback) {
+                                        m_captureCallback(m_outputPacket->data, m_outputPacket->size, m_scaledWith,
+                                                          m_scaledHeight, m_outputFrame->width, m_outputFrame->height,
+                                                          scale);
+                                    }
                                 } else {
                                     initalFramesToSkip--;
                                 }
@@ -768,6 +758,10 @@ bool ScreenRecorder::record() {
             }
         }
     } while (m_capture && (retRDF == 0 || retRDF == AVERROR(EAGAIN)));
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_mayBlock = false;
+    }
     if (m_capture) {
         String err = "record: capturing interrupted: err = " + String(retRDF);
         if (gotFrames) {

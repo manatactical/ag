@@ -216,7 +216,7 @@ void ScreenWorker::showEditor(Thread::ThreadID tid, std::shared_ptr<Processor> p
     runOnMsgThreadAsync([this, srv] {
         traceScope();
         logln("trying to hide an existing editor");
-        if (srv->getScreenCapturingOff()) {
+        if (srv->getScreenCapturingOff() || srv->getFakeDisplay().isNotEmpty()) {
             getApp()->hideEditor(m_currentTid, false);
         } else {
             // we allow only one plugin UI at a time when capturing the screen, so we hide all

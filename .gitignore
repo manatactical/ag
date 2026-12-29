@@ -53,6 +53,7 @@ __pycache__/
 *.so
 *.dylib
 *.dll
+!/Server/Resources/VirtualDisplayDriver/MttVDD.dll
 *.exe
 *.pdb
 *.ilk

@@ -424,8 +424,17 @@ void ProcessorClient::handleMessage(std::shared_ptr<Message<ParameterGesture>> m
 }
 
 void ProcessorClient::handleMessage(std::shared_ptr<Message<ScreenBounds>> msg) {
-    std::lock_guard<std::mutex> lock(m_cmdMtx);
-    m_lastScreenBounds = {pDATA(msg)->x, pDATA(msg)->y, pDATA(msg)->w, pDATA(msg)->h};
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(m_cmdMtx);
+        juce::Rectangle<int> bounds(pDATA(msg)->x, pDATA(msg)->y, pDATA(msg)->w, pDATA(msg)->h);
+        changed = bounds != m_lastScreenBounds;
+        m_lastScreenBounds = bounds;
+    }
+    // only on changes: the handler asks for the bounds again
+    if (changed && nullptr != onScreenBoundsFromSandbox) {
+        onScreenBoundsFromSandbox();
+    }
 }
 
 void ProcessorClient::handleMessage(std::shared_ptr<Message<ServerError>> msg) {

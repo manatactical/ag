@@ -83,6 +83,10 @@ class App : public JUCEApplication, public MenuBarModel, public LogTag {
     using ErrorCallback = std::function<void(const String&)>;
     ErrorCallback getWorkerErrorCallback(Thread::ThreadID tid);
     void setWorkerErrorCallback(Thread::ThreadID tid, ErrorCallback fn);
+    // for a plugin window that has moved or changed its size
+    using BoundsCallback = std::function<void(juce::Rectangle<int>)>;
+    BoundsCallback getWorkerBoundsCallback(Thread::ThreadID tid);
+    void setWorkerBoundsCallback(Thread::ThreadID tid, BoundsCallback fn);
 
     void hidePluginList();
     void hideServerSettings();
@@ -115,6 +119,7 @@ class App : public JUCEApplication, public MenuBarModel, public LogTag {
     std::mutex m_processorsMtx;
 
     std::unordered_map<uint64, ErrorCallback> m_workerErrorCallbacks;
+    std::unordered_map<uint64, BoundsCallback> m_workerBoundsCallbacks;
     std::mutex m_workerErrorCallbacksMtx;
 
     std::unique_ptr<PluginListWindow> m_pluginListWindow;

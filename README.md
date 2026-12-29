@@ -110,19 +110,30 @@ read at startup.
 Plugin windows can open on a monitor that does not physically exist. Your mouse
 and keyboard go straight to them, and the server's mouse pointer does not move.
 
-1. Install a signed virtual display driver on the server and add one monitor.
-2. In Windows display settings, extend the desktop to it (do not duplicate) and
-   keep your real monitor as the main one. 100% scaling works best.
-3. Pick it under Settings, Screen Capturing, "Fake Display".
+1. Under Settings, Screen Capturing, "Fake Display", pick
+   "Install virtual monitor...".
+2. Confirm the Windows prompts (admin rights and the driver installation).
+3. Save.
+
+You can use another virtual display driver instead: add one monitor, extend the
+desktop to it (do not duplicate), keep your real monitor as the main one and pick
+it under "Fake Display". 100% scaling works best.
 
 Good to know:
 
 - If the monitor is missing, plugin windows do not open.
+- Several plugin windows can be open at once. They are placed next to each other
+  on the 4K monitor. If there is no space left, a new one does not open and you
+  get a message.
 - It has no effect when screen capturing is turned off.
 - Title bars and scroll bars drawn by Windows, and drag and drop, do not react.
 - A plugin may still open a separate dialog on the main display.
-- Someone at the server can move their mouse onto the virtual monitor, but cannot
-  see it there.
+- The bundled monitor stays on permanently. The server keeps it diagonally at a
+  corner of your monitors, so the mouse does not wander onto it.
+- The fullscreen view and extra capture space show neighbouring plugin windows,
+  and clicks there reach them.
+- Someone at the server can still get the mouse onto it through that corner, but
+  cannot see it there.
 
 </details>
 
@@ -163,3 +174,7 @@ Pull requests are welcome. Start with the [development guide](DEVELOP.md).
 
 AG2 is based on [AudioGridder](https://github.com/apohl79/audiogridder), created
 by Andreas Pohl. MIT license, see [COPYING](COPYING).
+
+The Windows server bundles the
+[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
+(MIT license, see [LICENSE](Server/Resources/VirtualDisplayDriver/LICENSE)).

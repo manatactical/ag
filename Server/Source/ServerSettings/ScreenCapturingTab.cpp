@@ -221,30 +221,81 @@ ScreenCapturingTab::ScreenCapturingTab(CaptureSettings captureSettings) {
     tooltip << "Open the plugin windows on a virtual monitor, so that nobody at the server can see them, and control "
                "them without moving the mouse of the server. This needs a virtual display driver. Plugin windows do "
                "not open while the monitor is missing.";
+#ifdef JUCE_WINDOWS
+    tooltip
+        << newLine << newLine
+        << "\"Install virtual monitor...\" installs the bundled driver, which needs admin rights once. Save applies "
+           "the new monitor.";
+#endif
 
     m_fakeDisplayLbl.setText("Fake Display:", NotificationType::dontSendNotification);
     m_fakeDisplayLbl.setBounds(getLabelBounds(row));
     m_fakeDisplayLbl.setTooltip(tooltip);
     addAndMakeVisible(m_fakeDisplayLbl);
 
+    fillFakeDisplays(captureSettings.fakeDisplay);
+    m_fakeDisplay.onChange = [this] {
+        if (m_fakeDisplay.getSelectedId() == INSTALL_MONITOR_ITEM) {
+            installVirtualMonitor();
+        } else {
+            m_fakeDisplayPrevious = getFakeDisplay();
+        }
+    };
+    m_fakeDisplay.setBounds(getWideFieldBounds(row));
+    m_fakeDisplay.setTooltip(tooltip);
+    m_fakeDisplay.setTitle(m_fakeDisplayLbl.getText());
+    addAndMakeVisible(m_fakeDisplay);
+}
+
+void ScreenCapturingTab::fillFakeDisplays(const String& selected) {
+    m_fakeDisplay.clear(NotificationType::dontSendNotification);
+    m_fakeDisplayIds.clear();
     m_fakeDisplayIds.add({});
     m_fakeDisplay.addItem("Off", 1);
+    bool hasVirtualMonitor = false;
     for (auto& mon : FakeDisplay::getMonitors()) {
+        hasVirtualMonitor = hasVirtualMonitor || mon.id.contains(FakeDisplay::VIRTUAL_MONITOR_ID);
         m_fakeDisplayIds.add(mon.id);
         auto& b = mon.physicalBounds;
         m_fakeDisplay.addItem(mon.name + " (" + String(b.getWidth()) + "x" + String(b.getHeight()) + " at " +
                                   b.getPosition().toString() + ")",
                               m_fakeDisplayIds.size());
     }
-    if (!m_fakeDisplayIds.contains(captureSettings.fakeDisplay)) {
-        m_fakeDisplayIds.add(captureSettings.fakeDisplay);
+    if (!m_fakeDisplayIds.contains(selected)) {
+        m_fakeDisplayIds.add(selected);
         m_fakeDisplay.addItem("Configured monitor (not connected)", m_fakeDisplayIds.size());
     }
-    m_fakeDisplay.setSelectedId(m_fakeDisplayIds.indexOf(captureSettings.fakeDisplay) + 1);
-    m_fakeDisplay.setBounds(getWideFieldBounds(row));
-    m_fakeDisplay.setTooltip(tooltip);
-    m_fakeDisplay.setTitle(m_fakeDisplayLbl.getText());
-    addAndMakeVisible(m_fakeDisplay);
+#ifdef JUCE_WINDOWS
+    if (FakeDisplay::isInstalling()) {
+        m_fakeDisplay.addItem("Installing virtual monitor...", INSTALL_MONITOR_ITEM);
+        m_fakeDisplay.setItemEnabled(INSTALL_MONITOR_ITEM, false);
+    } else if (!hasVirtualMonitor) {
+        m_fakeDisplay.addItem("Install virtual monitor...", INSTALL_MONITOR_ITEM);
+    }
+#else
+    ignoreUnused(hasVirtualMonitor);
+#endif
+    m_fakeDisplay.setSelectedId(m_fakeDisplayIds.indexOf(selected) + 1, NotificationType::dontSendNotification);
+    m_fakeDisplayPrevious = selected;
+}
+
+void ScreenCapturingTab::installVirtualMonitor() {
+#ifdef JUCE_WINDOWS
+    m_fakeDisplay.setEnabled(false);
+    std::thread([tab = Component::SafePointer<ScreenCapturingTab>(this)] {
+        String err;
+        auto id = FakeDisplay::installVirtualMonitor(err);
+        MessageManager::callAsync([tab, id, err] {
+            if (nullptr != tab) {
+                tab->fillFakeDisplays(id.isNotEmpty() ? id : tab->m_fakeDisplayPrevious);
+                tab->m_fakeDisplay.setEnabled(true);
+            }
+            if (err.isNotEmpty()) {
+                AlertWindow::showMessageBoxAsync(AlertWindow::WarningIcon, "Virtual Monitor", err, "OK");
+            }
+        });
+    }).detach();
+#endif
 }
 
 void ScreenCapturingTab::paint(Graphics& g) {

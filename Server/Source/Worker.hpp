@@ -115,6 +115,7 @@ class Worker : public Thread, public LogTag {
     void sendParamGestureChange(int idx, int channel, int paramIdx, bool guestureIsStarting);
     void sendStatusChange(int idx, bool ok, const String& err);
     void sendHideEditor(int idx);
+    void sendScreenBounds(juce::Rectangle<int> rect);
     void sendError(const String& error);
 
     ENABLE_ASYNC_FUNCTORS();

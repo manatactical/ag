@@ -70,7 +70,7 @@ macro(ag_add_testrunner type)
   if("${type}" STREQUAL "server")
     list(INSERT LINK_LIBRARIES 0 ${FFMPEG_LIBRARIES})
     if(WIN32)
-      list(APPEND LINK_LIBRARIES oleacc minhook::minhook)
+      list(APPEND LINK_LIBRARIES AudioGridderServerData oleacc minhook::minhook setupapi newdev)
     endif()
   endif()
 

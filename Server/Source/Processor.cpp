@@ -370,6 +370,17 @@ void Processor::setCallbacks(ParamValueChangeCallback valueChangeFn, ParamGestur
                 }
             });
         };
+        c->onScreenBoundsFromSandbox = [this] {
+            runOnMsgThreadAsync([this] {
+                auto srv = getApp()->getServer();
+                auto window = getEditorWindow();
+                // the capture area has to follow at once on the fake display, another window can take the old spot
+                if (nullptr != srv && srv->getFakeDisplay().isNotEmpty() && nullptr != window &&
+                    window->isShowingPlugin()) {
+                    window->updateScreenCaptureArea();
+                }
+            });
+        };
         c->onHideFromSandbox = [this] {
             runOnMsgThreadAsync([this] {
                 auto window = getEditorWindow();

@@ -56,10 +56,22 @@ target_compile_definitions(AudioGridderServer PRIVATE
   JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AudioGridderServer,JUCE_VERSION>"
   JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-juce_add_binary_data(AudioGridderServerData SOURCES
+set(AG_SERVER_DATA
   Resources/icon.png
   Resources/icon16.png
   Resources/icon64.png)
+if(WIN32)
+  # virtual display driver, installed by FakeDisplay
+  list(APPEND AG_SERVER_DATA
+    Resources/VirtualDisplayDriver/MttVDD.inf
+    Resources/VirtualDisplayDriver/MttVDD.dll
+    Resources/VirtualDisplayDriver/MttVDD.cat
+    Resources/VirtualDisplayDriver/vdd_settings.xml
+    Resources/VirtualDisplayDriver/user_edid.bin
+    Resources/VirtualDisplayDriver/LICENSE)
+endif()
+
+juce_add_binary_data(AudioGridderServerData SOURCES ${AG_SERVER_DATA})
 
 target_link_libraries(AudioGridderServer PRIVATE
   AudioGridderServerData
@@ -81,8 +93,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 if(WIN32)
-  # avrt: MMCSS in AudioWorker, dxgi: screen capture, oleacc and minhook: FakeDisplay
-  target_link_libraries(AudioGridderServer PRIVATE avrt dxgi oleacc minhook::minhook)
+  # avrt: MMCSS in AudioWorker, dxgi: screen capture, oleacc, minhook, setupapi and newdev: FakeDisplay
+  target_link_libraries(AudioGridderServer PRIVATE avrt dxgi oleacc minhook::minhook setupapi newdev)
 endif()
 
 ag_strip(AudioGridderServer Server)

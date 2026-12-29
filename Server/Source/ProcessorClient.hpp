@@ -46,6 +46,7 @@ class ProcessorClient : public Thread, public LogTag {
     std::function<void(bool ok, const String& err)> onStatusChange;
     std::function<void(const String& err)> onErrorFromSandbox;
     std::function<void()> onHideFromSandbox;
+    std::function<void()> onScreenBoundsFromSandbox;
 
     bool load(const String& settings, const String& layout, uint64 monoChannels, String& err);
     void unload();

@@ -32,7 +32,7 @@ App::~App() { stopAsyncFunctors(); }
 
 void App::initialise(const String& commandLineParameters) {
     auto args = getCommandLineParameterArray();
-    enum Modes { SCAN, MASTER, SERVER, SANDBOX_CHAIN, SANDBOX_PLUGIN };
+    enum Modes { SCAN, MASTER, SERVER, SANDBOX_CHAIN, SANDBOX_PLUGIN, INSTALL_FAKE_DISPLAY };
     Modes mode = MASTER;
     String fileToScan, pluginId, clientId, error;
     int workerPort = 0, srvId = -1;
@@ -42,6 +42,8 @@ void App::initialise(const String& commandLineParameters) {
         if (!args[i].compare("-scan") && args.size() >= i + 2) {
             fileToScan = args[++i];
             mode = SCAN;
+        } else if (!args[i].compare("-installfakedisplay")) {
+            mode = INSTALL_FAKE_DISPLAY;
         } else if (!args[i].compare("-server")) {
             mode = SERVER;
         } else if (args[i].startsWith("--" + Defaults::SANDBOX_CMD_PREFIX)) {
@@ -101,6 +103,9 @@ void App::initialise(const String& commandLineParameters) {
         case SERVER:
             appName = "Server";
             break;
+        case INSTALL_FAKE_DISPLAY:
+            appName = "InstallFakeDisplay";
+            break;
     }
     Logger::initialize(appName, logName, cfgFile, linkLatest);
     Tracer::initialize(appName, logName, linkLatest);
@@ -121,6 +126,16 @@ void App::initialise(const String& commandLineParameters) {
     }
 
     switch (mode) {
+        case INSTALL_FAKE_DISPLAY:
+            Logger::setEnabled(true);
+#ifdef JUCE_WINDOWS
+            // shutdown() sets the return value from this
+            m_exitCode = (uint32)FakeDisplay::installDriver();
+#else
+            m_exitCode = 1;
+#endif
+            quit();
+            break;
         case SCAN:
 #ifdef JUCE_MAC
             Process::setDockIconVisible(false);
@@ -727,6 +742,21 @@ Point<float> App::localPointToGlobal(Thread::ThreadID tid, Point<float> lp) {
     }
 
     return lp;
+}
+
+App::BoundsCallback App::getWorkerBoundsCallback(Thread::ThreadID tid) {
+    std::lock_guard<std::mutex> lock(m_workerErrorCallbacksMtx);
+    auto it = m_workerBoundsCallbacks.find((uint64)tid);
+    return it != m_workerBoundsCallbacks.end() ? it->second : nullptr;
+}
+
+void App::setWorkerBoundsCallback(Thread::ThreadID tid, BoundsCallback fn) {
+    std::lock_guard<std::mutex> lock(m_workerErrorCallbacksMtx);
+    if (nullptr != fn) {
+        m_workerBoundsCallbacks[(uint64)tid] = fn;
+    } else {
+        m_workerBoundsCallbacks.erase((uint64)tid);
+    }
 }
 
 App::ErrorCallback App::getWorkerErrorCallback(Thread::ThreadID tid) {

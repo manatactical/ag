@@ -6,6 +6,7 @@
  */
 
 #include "Server.hpp"
+#include "FakeDisplay.hpp"
 #include "Version.hpp"
 #include "App.hpp"
 #include "Metrics.hpp"
@@ -500,7 +501,6 @@ Server::~Server() {
     waitForThreadAndLog(this, this);
 
     m_pluginList.clear();
-    ScreenRecorder::cleanup();
     Metrics::cleanup();
     ServiceResponder::cleanup();
     CPUInfo::cleanup();
@@ -1435,7 +1435,18 @@ void Server::runServer() {
                     "other machines can't connect. Please fix the bind address in the server settings.");
             });
         }
+        uint32 lastCornerCheck = 0;
         while (!threadShouldExit()) {
+            // Windows keeps a layout per set of monitors, after docking the virtual one can sit next to a real one
+            if (auto now = Time::getMillisecondCounter(); now - lastCornerCheck >= 3000) {
+                lastCornerCheck = now;
+                runOnMsgThreadAsync([this] {
+                    auto id = getFakeDisplay();
+                    if (id.contains(FakeDisplay::VIRTUAL_MONITOR_ID)) {
+                        FakeDisplay::keepInCorner(id);
+                    }
+                });
+            }
             StreamingSocket* clnt = nullptr;
             bool isLocal = false;
             if (m_masterSocketLocal.isConnected()) {
@@ -1874,7 +1885,9 @@ void Server::handleMessageFromSandbox(SandboxMaster& sandbox, const SandboxMessa
         }
         // operator[] would insert a null entry for an unknown id
         std::shared_ptr<SandboxMaster> sb;
-        if (!m_screenLocalMode && prev.isNotEmpty() && prev != sandbox.id && m_sandboxes.get(prev, sb) && sb) {
+        // on the fake display every chain can show its editor
+        if (!m_screenLocalMode && getFakeDisplay().isEmpty() && prev.isNotEmpty() && prev != sandbox.id &&
+            m_sandboxes.get(prev, sb) && sb) {
             sb->send(SandboxMessage(SandboxMessage::HIDE_EDITOR, {}));
         }
     } else if (msg.type == SandboxMessage::HIDE_EDITOR) {

@@ -60,20 +60,27 @@ class ProcessorWindow : public DocumentWindow, private Timer, public LogTag {
     AudioProcessorEditor* m_editor = nullptr;
     CaptureCallbackNative m_callbackNative;
     CaptureCallbackFFmpeg m_callbackFFmpeg;
+    // exists from the first recording until stopCapturing(), even while it is paused or failing
+    std::shared_ptr<ScreenRecorder> m_recorder;
     std::function<void()> m_onHide;
     juce::Rectangle<int> m_screenCaptureRect, m_totalRect;
     const String m_fakeDisplay;
     bool m_placing = false;
+    bool m_noSpaceLogged = false;
+    uint32 m_captureTicks = 0;
 
     // Moves the window back onto the fake display. Returns false if it can't be there and must not be visible.
     bool keepOnFakeDisplay();
     void leftFakeDisplay();
+    void pushScreenBounds();
     void bringToFront();
     int m_startCapturingRetry;
     bool m_isShowing = false;
 
     void createEditor();
     void captureWindow();
+    // starts a new recording of m_screenCaptureRect
+    void record();
 
     void timerCallback() override { captureWindow(); }
 
