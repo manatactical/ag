@@ -1,6 +1,21 @@
 #!/bin/bash
 
+[ -f "$(dirname "$0")/../../../.ramdisk/ramdisk.sh" ] && { source "$(dirname "$0")/../../../.ramdisk/ramdisk.sh" || exit 1; }
+
 VERSION=$(cat package/VERSION.num)
+
+# Build dirs keep their usual paths (the .pkgproj files use them) as links to the RAM disk, removed on exit.
+LINKS=()
+if [ -n "$RAMDISK" ]; then
+    trap 'rm -rf "${LINKS[@]}" "$RAMDISK/build/ag"' EXIT
+fi
+
+function ramdir() {
+    [ -n "$RAMDISK" ] || return 0
+    rm -rf "$1"
+    mkdir -p "$RAMDISK/build/ag/$1" && ln -s "$RAMDISK/build/ag/$1" "$1" || exit 1
+    LINKS+=("$1")
+}
 
 function package() {
     PROJECT=$1
@@ -30,6 +45,7 @@ function build() {
     sudo xcode-select -s $toolchain
 
     rm -rf $builddir
+    ramdir $builddir
 
     cmake -B $builddir -DCMAKE_BUILD_TYPE=$buildtype -DAG_DEPS_ROOT=$HOME/audio/ag-deps-$os-$target-$arch -DCMAKE_OSX_ARCHITECTURES=$arch -DAG_MACOS_TARGET=$target
     cmake --build $builddir -j12
@@ -77,6 +93,7 @@ else
     # macOS 11.1 ARM64
     build macos arm64 11.1 /Library/Developer/CommandLineTools 0
 
+    ramdir build-macos-universal
     package/createUniversalBinaries.sh
     rsync -a build-macos-universal/bin/ ../Archive/Builds/$VERSION/macos-universal/
     rsync -a build-macos-universal/lib/ ../Archive/Builds/$VERSION/macos-universal/
