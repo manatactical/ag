@@ -37,7 +37,7 @@ const Displays::Display* find(const String& id) {
     for (auto& m : getMonitors()) {
         if (m.id == id) {
             for (auto& d : Desktop::getInstance().getDisplays().displays) {
-                if (!d.isMain && d.physicalBounds == m.physicalBounds) {
+                if (d.physicalBounds == m.physicalBounds) {
                     return isSeparate(d) ? &d : nullptr;
                 }
             }
@@ -147,7 +147,7 @@ std::vector<Monitor> getMonitors() {
     std::vector<Monitor> ret;
     auto adapters = getAdapters();
     for (auto& adapter : adapters) {
-        if (!adapter.attached || (adapter.device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) {
+        if (!adapter.attached) {
             continue;
         }
         int active = 0;
@@ -166,7 +166,10 @@ std::vector<Monitor> getMonitors() {
             return &other != &adapter && other.attached && other.getBounds().intersects(adapter.getBounds());
         });
         // more than one active monitor: the picture is duplicated, somebody could see it on the other one
-        if (active == 1 && !overlaps && found.id.isNotEmpty()) {
+        // the primary one is the screen of the server, unless it is virtual: that's the case without a real monitor
+        bool visiblePrimary = (adapter.device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) &&
+                              !found.id.contains(VIRTUAL_MONITOR_ID);
+        if (active == 1 && !overlaps && !visiblePrimary && found.id.isNotEmpty()) {
             found.physicalBounds = adapter.getBounds();
             ret.push_back(found);
         }
@@ -465,7 +468,7 @@ static bool stageVirtual(const Adapter& target, juce::Point<int> pos) {
 // Puts the virtual monitor to pos and puts real displays back, that Windows changed when it arrived. Never use
 // SetDisplayConfig topologies for this, they rearrange the real monitors.
 static void placeVirtualMonitor(const std::vector<Adapter>& real, std::optional<juce::Point<int>> pos) {
-    if (!hasPrimary(getBounds(real))) {
+    if (!real.empty() && !hasPrimary(getBounds(real))) {
         return;
     }
     bool staged = false;
@@ -610,10 +613,14 @@ String installVirtualMonitor(String& err) {
 
     auto target = getVirtualAdapter();
     bool attached = target && target->attached;
-    auto positions = getCornerPositions(getBounds(real), attached ? (int)target->mode.dmPelsWidth : 3840,
-                                        attached ? (int)target->mode.dmPelsHeight : 2160);
-    if (!hasPrimary(getBounds(real)) || positions.empty()) {
-        err = "The virtual monitor needs a real main display next to it.";
+    // without a real primary display the virtual one has that role, there is no corner to put it to
+    std::vector<juce::Point<int>> positions = {{0, 0}};
+    if (hasPrimary(getBounds(real))) {
+        positions = getCornerPositions(getBounds(real), attached ? (int)target->mode.dmPelsWidth : 3840,
+                                       attached ? (int)target->mode.dmPelsHeight : 2160);
+    }
+    if (positions.empty()) {
+        err = "There is no free corner next to the displays for the virtual monitor.";
         logln(err);
         return {};
     }
@@ -1107,7 +1114,7 @@ const Displays::Display* findCached(const String& id) {
     }
     if (!bounds.isEmpty()) {
         for (auto& d : Desktop::getInstance().getDisplays().displays) {
-            if (!d.isMain && d.physicalBounds == bounds) {
+            if (d.physicalBounds == bounds) {
                 return isSeparate(d) ? &d : nullptr;
             }
         }

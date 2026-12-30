@@ -122,6 +122,8 @@ it under "Fake Display". 100% scaling works best.
 Good to know:
 
 - If the monitor is missing, plugin windows do not open.
+- A server without a real monitor works too, the virtual one is its main display
+  then.
 - Several plugin windows can be open at once. They are placed next to each other
   on the 4K monitor. If there is no space left, a new one does not open and you
   get a message.
